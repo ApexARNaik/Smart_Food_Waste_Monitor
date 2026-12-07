@@ -1,0 +1,5 @@
+model,mae_kg,rmse_kg,mae_improvement_vs_baseline_pct,data_source
+Historical average,10.876,14.8483,0.0,simulated
+Last-week average,11.3597,15.6589,-4.45,simulated
+Linear Regression,2.7583,3.5526,74.64,simulated
+Random Forest,5.7007,8.7371,47.59,simulated

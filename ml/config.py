@@ -97,3 +97,22 @@ MENUS_BY_MEAL = {
         {"name": "Veg Fried Rice & Manchurian", "popularity": 1.10},
     ),
 }
+
+# ML pipeline split and evaluation settings (PRD Sections 8.4–8.6)
+MEALS_PER_DAY = len(MEALS)
+WARMUP_DAYS = 7
+TRAIN_DAYS = 43  # Days 8 to 50
+TEST_DAYS = 10   # Days 51 to 60
+
+WARMUP_ROWS = WARMUP_DAYS * MEALS_PER_DAY  # 21
+TRAIN_ROWS = TRAIN_DAYS * MEALS_PER_DAY    # 129
+TEST_ROWS = TEST_DAYS * MEALS_PER_DAY      # 30
+
+SAFETY_MARGIN_FACTOR = 1.05  # +5% buffer on estimated consumption
+
+# Output artifact paths
+MODEL_METRICS_CSV_PATH = RESULTS_DIR / "model_metrics.csv"
+TEST_PREDICTIONS_CSV_PATH = RESULTS_DIR / "test_predictions.csv"
+MAE_CHART_PATH = RESULTS_DIR / "mae_comparison.png"
+NEXT_MEAL_JSON_PATH = RESULTS_DIR / "next_meal_prediction.json"
+

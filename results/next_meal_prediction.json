@@ -1,0 +1,19 @@
+{
+  "data_source": "simulated",
+  "banner": "SIMULATED DATA (not real canteen measurements)",
+  "advisory_note": "Advisory recommendation based on simulated data. Model selection uses test-set MAE/RMSE due to small training size (129 rows).",
+  "best_model": "Linear Regression",
+  "next_meal": {
+    "date": "2026-11-06",
+    "weekday": "Friday",
+    "meal": "breakfast",
+    "menu": "Masala Dosa",
+    "students_expected": 167,
+    "planned_food_prepared_kg": 55.17,
+    "data_source": "simulated"
+  },
+  "predicted_waste_kg": 12.51,
+  "estimated_consumption_kg": 42.66,
+  "recommended_preparation_kg": 44.79,
+  "safety_margin_pct": 5.0
+}
