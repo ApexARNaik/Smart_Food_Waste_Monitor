@@ -9,7 +9,8 @@ See [Smart_Food_Waste_Monitor_PRD.md](Smart_Food_Waste_Monitor_PRD.md) for requi
 - `firmware/calibration/calibration.ino` — Standalone load cell calibration sketch (`115200` baud: `'t'`, `'c'`, `'h'`)
 - `firmware/waste_monitor/waste_monitor.ino` — USB-only main weighing sketch (`115200` baud, calibration factor `883.6947` counts/g, commands `'t'`, `'c'`, `'h'`)
 - `hardware/serial_reader.py` — USB Serial protocol parser and thread-safe monitor manager
-- `dashboard/app.py` — Local Streamlit dashboard (Live Hardware Monitoring + Simulated ML Prediction)
+- `dashboard/app.py` — Functional Streamlit dashboard (Live Hardware Monitoring + Simulated ML Prediction)
+- `dashboard/presentation.py` — Standalone static presentation dashboard (for PPT, poster, and report screenshots)
 - `ml/config.py` — Simulation, split, and path configuration
 - `ml/generate_dataset.py` — Simulated 60-day / 180-row canteen dataset generator
 - `ml/features.py` — Current-meal and strictly causal 7-day lag feature engineering
@@ -39,13 +40,20 @@ pip install -r requirements.txt
 .\.venv\Scripts\python.exe ml/train_predict.py
 ```
 
-### 4. Launch Local Streamlit Dashboard
+### 4. Launch Dashboards
+
+**Functional Dashboard (Live Hardware + ML Prediction):**
 ```powershell
 .\run.ps1
 ```
 Or directly:
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run dashboard/app.py
+```
+
+**Standalone Presentation Dashboard (Static Demo for Screenshots):**
+```powershell
+.\.venv\Scripts\python.exe -m streamlit run dashboard/presentation.py
 ```
 
 ### 5. Run All Automated Tests
