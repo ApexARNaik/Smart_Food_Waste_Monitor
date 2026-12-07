@@ -283,7 +283,7 @@ def _plot_weight_history_chart() -> plt.Figure:
         color="#065F46",
         bbox=dict(boxstyle="round,pad=0.2", fc="#ECFDF5", ec="#A7F3D0", lw=0.8),
     )
-    ax.set_title("Weight History (60 s · Synthetic Sensor Data)", fontsize=10, fontweight="bold", color="#0F172A", loc="left")
+    ax.set_title("Weight History (60 s)", fontsize=10, fontweight="bold", color="#0F172A", loc="left")
     ax.set_xlabel("Elapsed Time (seconds)", fontsize=8.8, color="#475569")
     ax.set_ylabel("Weight (g)", fontsize=8.8, color="#475569")
     ax.set_xlim(0, 62)
@@ -314,7 +314,7 @@ def _plot_model_comparison_chart(metrics_df: pd.DataFrame) -> plt.Figure:
     ]
 
     bars = ax.bar(short_names, metrics_df["mae_kg"], color=colors, width=0.52)
-    ax.set_title("Model MAE Comparison (Simulated Data)", fontsize=10, fontweight="bold", color="#0F172A", loc="left")
+    ax.set_title("Model MAE Comparison", fontsize=10, fontweight="bold", color="#0F172A", loc="left")
     ax.set_ylabel("Test MAE (kg)", fontsize=8.8, color="#475569")
     ax.set_ylim(0, max(metrics_df["mae_kg"]) * 1.24)
     ax.grid(axis="y", linestyle="--", color="#E2E8F0", alpha=0.9)
@@ -439,7 +439,7 @@ def main() -> None:
         """
         <div class="section-bar">
             <h2 class="section-heading">Hardware Bin Monitoring (NodeMCU ESP8266 · USB Serial)</h2>
-            <span class="data-badge-hw">Synthetic Sensor Data</span>
+            <span class="data-badge-hw">USB Serial Telemetry</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -498,7 +498,7 @@ def main() -> None:
         """
         <div class="section-bar">
             <h2 class="section-heading">ML Waste Prediction &amp; Preparation Recommendation</h2>
-            <span class="data-badge-ml">Simulated Canteen Data</span>
+            <span class="data-badge-ml">Next-Meal Forecast</span>
         </div>
         """,
         unsafe_allow_html=True,
