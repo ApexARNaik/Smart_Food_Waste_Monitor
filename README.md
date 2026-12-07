@@ -1,14 +1,13 @@
 # Smart Food Waste Monitor
 
-Prototype of an IoT weighing bin (NodeMCU ESP8266 + HX711 + 10 kg bar-type load cell + ThingSpeak) and a Python ML waste predictor (trained on simulated canteen data) with a local Streamlit demonstration dashboard.
+Prototype of an IoT weighing bin (NodeMCU ESP8266 + HX711 + 10 kg bar-type load cell over USB Serial) and a Python ML waste predictor (trained on simulated canteen data) with a local Streamlit demonstration dashboard.
 
 See [Smart_Food_Waste_Monitor_PRD.md](Smart_Food_Waste_Monitor_PRD.md) for requirements, acceptance criteria, and scope limitations, and [docs/setup_guide.md](docs/setup_guide.md) for Arduino IDE wiring, calibration, and upload instructions.
 
 ## Project Structure
 
-- `firmware/calibration/calibration.ino` — Load cell calibration sketch (Serial `115200` baud: `'t'`, `'c'`, `'h'`)
-- `firmware/waste_monitor/waste_monitor.ino` — Main weighing & ThingSpeak upload sketch (`'t'`, `'h'`)
-- `firmware/waste_monitor/secrets.example.h` — Placeholder template (copy to git-ignored `secrets.h`)
+- `firmware/calibration/calibration.ino` — Standalone load cell calibration sketch (`115200` baud: `'t'`, `'c'`, `'h'`)
+- `firmware/waste_monitor/waste_monitor.ino` — USB-only main weighing sketch (`115200` baud, calibration factor `883.6947` counts/g, commands `'t'`, `'c'`, `'h'`)
 - `hardware/serial_reader.py` — USB Serial protocol parser and thread-safe monitor manager
 - `dashboard/app.py` — Local Streamlit dashboard (Live Hardware Monitoring + Simulated ML Prediction)
 - `ml/config.py` — Simulation, split, and path configuration
@@ -18,6 +17,7 @@ See [Smart_Food_Waste_Monitor_PRD.md](Smart_Food_Waste_Monitor_PRD.md) for requi
 - `data/food_waste_simulated.csv` — Generated simulated dataset (`data_source = simulated`)
 - `results/` — Saved model metrics, test predictions, MAE chart, and next-meal JSON
 - `tests/` — Automated unit tests for dataset generation, ML pipeline, and serial communication
+- `docs/verification_report.md` — Automated test results and pending physical hardware checks
 - `run.ps1` — PowerShell launcher for the Streamlit dashboard
 
 ## Setup & Execution Commands

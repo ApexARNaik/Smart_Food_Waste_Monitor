@@ -120,11 +120,19 @@ def build_next_meal_feature_row(
         )
 
     inferred_date, inferred_weekday, inferred_meal = infer_next_meal_slot(history_df)
-    target_weekday = weekday or inferred_weekday
-    target_meal = meal or inferred_meal
+    if weekday is not None and weekday != inferred_weekday:
+        raise ValueError(
+            f"Requested weekday '{weekday}' does not match chronological next slot "
+            f"'{inferred_weekday}' ({inferred_date})."
+        )
+    if meal is not None and meal != inferred_meal:
+        raise ValueError(
+            f"Requested meal '{meal}' does not match chronological next slot "
+            f"'{inferred_meal}' ({inferred_date})."
+        )
 
-    if target_meal not in config.MEALS:
-        raise ValueError(f"Unknown meal '{target_meal}'. Expected one of {config.MEALS}.")
+    target_weekday = inferred_weekday
+    target_meal = inferred_meal
 
     same_meal_history = history_df[history_df["meal"] == target_meal]
     if len(same_meal_history) < config.WARMUP_DAYS:

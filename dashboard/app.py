@@ -79,7 +79,7 @@ def _render_status_badge(connected: bool, sensor_status: str, is_stale: bool) ->
     elif sensor_status == "uncalibrated":
         st.warning(
             "Sensor Status: **Uncalibrated** — Displaying raw diagnostic counts only. "
-            "Calibrate or set `SECRET_CALIBRATION_FACTOR` in `secrets.h`."
+            "Place a 1000 g weight and click **Calibrate 1000 g ('c')**, or run `calibration.ino`."
         )
     elif sensor_status == "not_tared":
         st.warning("Sensor Status: **Not Tared** — Empty the platform/bin and click **Tare ('t')**.")
@@ -247,7 +247,7 @@ def render_live_monitoring_section() -> None:
             "Calibrate 1000 g ('c')",
             use_container_width=True,
             disabled=not snap["connected"],
-            help="Use when running calibration.ino with a 1000 g weight on the platform.",
+            help="Tare first ('t'), place a 1000 g weight on the platform, then click to calibrate.",
         ):
             if not manager.send_command("c"):
                 st.error("Failed to send calibration command.")
@@ -328,37 +328,32 @@ def render_ml_prediction_section() -> None:
         else:
             st.bar_chart(metrics_df.set_index("model")["mae_kg"])
 
-    # Next-Meal Prediction Inputs
+    # Next-Meal Prediction Inputs (chronological slot locked for lag consistency)
     st.subheader("Next-Meal Waste Prediction & Preparation Recommendation")
     next_date, default_weekday, default_meal = infer_next_meal_slot(df)
     same_slot_last_week = df[df["meal"] == default_meal].iloc[-config.WARMUP_DAYS]
 
-    weekdays = [
-        "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
-    ]
-    meals = list(config.MEALS)
+    menu_options = [str(m["name"]) for m in config.MENUS_BY_MEAL[default_meal]]
+    default_menu = (
+        str(same_slot_last_week["menu"])
+        if str(same_slot_last_week["menu"]) in menu_options
+        else menu_options[0]
+    )
 
     i1, i2, i3 = st.columns(3)
     with i1:
-        selected_weekday = st.selectbox(
-            "Weekday",
-            options=weekdays,
-            index=weekdays.index(default_weekday),
+        st.text_input(
+            "Next Chronological Date & Weekday",
+            value=f"{next_date} ({default_weekday})",
+            disabled=True,
         )
     with i2:
-        selected_meal = st.selectbox(
-            "Meal",
-            options=meals,
-            index=meals.index(default_meal),
+        st.text_input(
+            "Next Chronological Meal",
+            value=default_meal,
+            disabled=True,
         )
     with i3:
-        menu_options = [str(m["name"]) for m in config.MENUS_BY_MEAL[selected_meal]]
-        default_menu = (
-            str(same_slot_last_week["menu"])
-            if selected_meal == default_meal
-            and str(same_slot_last_week["menu"]) in menu_options
-            else menu_options[0]
-        )
         selected_menu = st.selectbox(
             "Menu",
             options=menu_options,
@@ -367,9 +362,7 @@ def render_ml_prediction_section() -> None:
 
     i4, i5 = st.columns(2)
     with i4:
-        default_students = int(
-            df[df["meal"] == selected_meal].iloc[-config.WARMUP_DAYS]["students_served"]
-        )
+        default_students = int(same_slot_last_week["students_served"])
         students_expected = st.number_input(
             "Expected Students",
             min_value=1,
@@ -378,9 +371,7 @@ def render_ml_prediction_section() -> None:
             step=5,
         )
     with i5:
-        default_prepared = float(
-            df[df["meal"] == selected_meal].iloc[-config.WARMUP_DAYS]["food_prepared_kg"]
-        )
+        default_prepared = float(same_slot_last_week["food_prepared_kg"])
         planned_prepared_kg = st.number_input(
             "Planned Food Prepared (kg)",
             min_value=1.0,
@@ -394,8 +385,8 @@ def render_ml_prediction_section() -> None:
             history_df=df,
             fitted_models=fitted_models,
             best_model_name=best_model_name,
-            weekday=selected_weekday,
-            meal=selected_meal,
+            weekday=default_weekday,
+            meal=default_meal,
             menu=selected_menu,
             students_expected=int(students_expected),
             planned_food_prepared_kg=float(planned_prepared_kg),

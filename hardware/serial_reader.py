@@ -1,11 +1,12 @@
 """USB Serial reader and parser for the Smart Food Waste Monitor ESP8266 firmware.
 
 Parses the exact serial protocol emitted by:
-  - firmware/waste_monitor/waste_monitor.ino (115200 baud)
+  - firmware/waste_monitor/waste_monitor.ino (115200 baud, USB-only)
   - firmware/calibration/calibration.ino (115200 baud)
 
 Supports automatic COM port detection, background non-blocking reading,
-tare/calibration commands ('t', 'c', 'h'), stale/error detection, and CSV export.
+tare/calibration commands ('t', 'c', 'h'), separate valid-weight freshness
+tracking, safe port cleanup, and CSV export.
 """
 
 from __future__ import annotations
@@ -49,6 +50,9 @@ _RE_NOT_TARED = re.compile(
 )
 _RE_CAL_FACTOR = re.compile(
     r"^\[CAL\]\s*Calculated calibration factor \(counts/g\):\s*([-+]?\d+(?:\.\d+)?)$"
+)
+_RE_OK_CAL_FACTOR = re.compile(
+    r"^\[OK\]\s*Using calibration factor:\s*([-+]?\d+(?:\.\d+)?)\s*counts/g$"
 )
 
 
@@ -127,7 +131,15 @@ def parse_serial_line(line: str) -> SerialReading:
             raw_line=text,
             status="cal_factor",
             calibration_factor=float(match.group(1)),
-            message="Calibration factor computed",
+            message="Calibration factor updated",
+        )
+
+    if match := _RE_OK_CAL_FACTOR.match(text):
+        return SerialReading(
+            raw_line=text,
+            status="info",
+            calibration_factor=float(match.group(1)),
+            message=text,
         )
 
     if text.startswith("[ERROR]"):
@@ -139,7 +151,7 @@ def parse_serial_line(line: str) -> SerialReading:
     if text.startswith("[TARE]"):
         return SerialReading(raw_line=text, status="tared", message=text)
 
-    if text.startswith(("[WIFI]", "[THINGSPEAK]", "[UPLOAD SKIPPED]", "[WARN]", "[OK]", "[CAL]")):
+    if text.startswith(("[WARN]", "[OK]", "[CAL]")):
         return SerialReading(raw_line=text, status="info", message=text)
 
     return SerialReading(raw_line=text, status="unknown", message=text)
@@ -180,7 +192,10 @@ class SerialMonitorManager:
         self._connected: bool = False
         self._sensor_status: str = "disconnected"
         self._last_error: str | None = None
+
+        # Separate timestamps: general serial activity vs last valid calibrated weight
         self._last_message_monotonic: float | None = None
+        self._last_weight_monotonic: float | None = None
         self._last_updated_utc: datetime | None = None
 
         self._latest_weight_g: float | None = None
@@ -192,6 +207,12 @@ class SerialMonitorManager:
         self._history: deque[dict[str, Any]] = deque(maxlen=max_history)
         self._raw_logs: deque[str] = deque(maxlen=MAX_LOG_LINES)
 
+    def _invalidate_live_weight_locked(self) -> None:
+        """Clear current live weight and freshness timestamp (caller holds lock)."""
+        self._latest_weight_g = None
+        self._latest_weight_kg = None
+        self._last_weight_monotonic = None
+
     def connect(self, port: str, baudrate: int = DEFAULT_BAUDRATE) -> None:
         """Open the serial port and start the background reader thread."""
         if not port:
@@ -200,28 +221,41 @@ class SerialMonitorManager:
         self.disconnect()
 
         ser = self._serial_factory(port=port, baudrate=baudrate, timeout=0.5)
-        with self._lock:
-            self._ser = ser
-            self._port = port
-            self._baudrate = baudrate
-            self._connected = True
-            self._sensor_status = "connecting"
-            self._last_error = None
-            self._last_message_monotonic = time.monotonic()
-            self._last_updated_utc = datetime.now(timezone.utc)
-            self._stop_event.clear()
+        try:
+            with self._lock:
+                self._ser = ser
+                self._port = port
+                self._baudrate = baudrate
+                self._connected = True
+                self._sensor_status = "connecting"
+                self._last_error = None
+                self._last_message_monotonic = time.monotonic()
+                self._last_updated_utc = datetime.now(timezone.utc)
+                self._invalidate_live_weight_locked()
+                self._stop_event.clear()
 
-            self._thread = threading.Thread(
-                target=self._reader_loop,
-                name=f"SerialReader-{port}",
-                daemon=True,
-            )
-            self._thread.start()
+                self._thread = threading.Thread(
+                    target=self._reader_loop,
+                    name=f"SerialReader-{port}",
+                    daemon=True,
+                )
+                self._thread.start()
+        except Exception as exc:
+            try:
+                ser.close()
+            except Exception:
+                pass
+            with self._lock:
+                self._ser = None
+                self._connected = False
+                self._sensor_status = "disconnected"
+                self._last_error = f"Connection failed: {exc}"
+                self._invalidate_live_weight_locked()
+            raise
 
     def disconnect(self) -> None:
         """Stop the reader thread and close the serial port cleanly."""
         self._stop_event.set()
-        thread = None
         with self._lock:
             thread = self._thread
             self._thread = None
@@ -238,6 +272,7 @@ class SerialMonitorManager:
                 self._ser = None
             self._connected = False
             self._sensor_status = "disconnected"
+            self._invalidate_live_weight_locked()
 
     def send_command(self, command: str) -> bool:
         """Send a single-character firmware command ('t', 'c', or 'h')."""
@@ -265,7 +300,6 @@ class SerialMonitorManager:
     def _reader_loop(self) -> None:
         """Continuously read and parse lines until stopped or disconnected."""
         while not self._stop_event.is_set():
-            ser = None
             with self._lock:
                 ser = self._ser
                 if not self._connected or ser is None:
@@ -275,9 +309,16 @@ class SerialMonitorManager:
                 raw_bytes = ser.readline()
             except Exception as exc:
                 with self._lock:
+                    if self._ser is not None:
+                        try:
+                            self._ser.close()
+                        except Exception:
+                            pass
+                        self._ser = None
                     self._connected = False
                     self._sensor_status = "disconnected"
                     self._last_error = f"Serial connection lost: {exc}"
+                    self._invalidate_live_weight_locked()
                 break
 
             if not raw_bytes:
@@ -304,6 +345,7 @@ class SerialMonitorManager:
                 self._sensor_status = "ok"
                 self._latest_weight_g = reading.weight_g
                 self._latest_weight_kg = reading.weight_kg
+                self._last_weight_monotonic = now_mono
                 if reading.raw_net is not None:
                     self._latest_raw_net = reading.raw_net
                 if reading.calibration_factor is not None:
@@ -320,37 +362,50 @@ class SerialMonitorManager:
                 )
             elif reading.status == "uncalibrated":
                 self._sensor_status = "uncalibrated"
-                self._latest_weight_g = None
-                self._latest_weight_kg = None
+                self._invalidate_live_weight_locked()
                 if reading.raw_avg is not None:
                     self._latest_raw_avg = reading.raw_avg
                 if reading.raw_net is not None:
                     self._latest_raw_net = reading.raw_net
             elif reading.status == "not_tared":
                 self._sensor_status = "not_tared"
-                self._latest_weight_g = None
-                self._latest_weight_kg = None
+                self._invalidate_live_weight_locked()
                 if reading.raw_avg is not None:
                     self._latest_raw_avg = reading.raw_avg
+            elif reading.status == "tared":
+                self._invalidate_live_weight_locked()
             elif reading.status == "cal_factor":
+                self._invalidate_live_weight_locked()
                 if reading.calibration_factor is not None:
                     self._calibration_factor = reading.calibration_factor
             elif reading.status in {"sensor_error", "cal_rejected"}:
                 self._sensor_status = "sensor_error"
                 self._last_error = reading.message
+                self._invalidate_live_weight_locked()
+            elif reading.status == "info":
+                if reading.calibration_factor is not None:
+                    self._calibration_factor = reading.calibration_factor
+            # Note: "info" and "unknown" lines never refresh _last_weight_monotonic
 
         return reading
 
     def get_snapshot(self) -> dict[str, Any]:
         """Return a thread-safe snapshot of current hardware monitor state."""
         with self._lock:
+            now_mono = time.monotonic()
             is_stale = False
-            if self._connected and self._last_message_monotonic is not None:
-                is_stale = (time.monotonic() - self._last_message_monotonic) > self._stale_timeout_s
+            if self._connected:
+                if self._last_weight_monotonic is not None:
+                    is_stale = (now_mono - self._last_weight_monotonic) > self._stale_timeout_s
+                elif self._last_message_monotonic is not None:
+                    is_stale = (now_mono - self._last_message_monotonic) > self._stale_timeout_s
 
             effective_status = self._sensor_status
             if self._connected and is_stale:
                 effective_status = "stale"
+
+            fresh_weight_g = None if is_stale else self._latest_weight_g
+            fresh_weight_kg = None if is_stale else self._latest_weight_kg
 
             return {
                 "connected": self._connected,
@@ -358,8 +413,8 @@ class SerialMonitorManager:
                 "baudrate": self._baudrate,
                 "sensor_status": effective_status,
                 "is_stale": is_stale,
-                "latest_weight_g": self._latest_weight_g,
-                "latest_weight_kg": self._latest_weight_kg,
+                "latest_weight_g": fresh_weight_g,
+                "latest_weight_kg": fresh_weight_kg,
                 "latest_raw_avg": self._latest_raw_avg,
                 "latest_raw_net": self._latest_raw_net,
                 "calibration_factor": self._calibration_factor,

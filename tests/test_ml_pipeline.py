@@ -101,6 +101,15 @@ def test_next_meal_feature_row_defaults_to_last_week() -> None:
     assert feat_row.iloc[0]["lag_prev_meal_kg"] == pytest.approx(
         float(df.iloc[-1]["food_wasted_kg"])
     )
+    assert feat_row.iloc[0]["lag_same_meal_last_week_kg"] == pytest.approx(
+        float(same_slot_last_week["food_wasted_kg"])
+    )
+
+    # Arbitrary mismatched weekday/meal overrides must be rejected to prevent lag mismatch
+    with pytest.raises(ValueError, match="chronological next slot"):
+        build_next_meal_feature_row(df, weekday="Monday")
+    with pytest.raises(ValueError, match="chronological next slot"):
+        build_next_meal_feature_row(df, meal="dinner")
 
 
 def test_prediction_bounding_and_recommendation_calculations() -> None:

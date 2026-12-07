@@ -17,6 +17,10 @@ def test_parse_waste_monitor_calibrated_weight() -> None:
     assert reading.weight_g == pytest.approx(452.5)
     assert reading.weight_kg == pytest.approx(0.4525)
 
+    neg_reading = parse_serial_line("Net Weight: -12.3 g")
+    assert neg_reading.status == "calibrated"
+    assert neg_reading.weight_g == pytest.approx(-12.3)
+
 
 def test_parse_calibration_sketch_weight_and_negative_factor() -> None:
     reading = parse_serial_line(
@@ -31,24 +35,34 @@ def test_parse_calibration_sketch_weight_and_negative_factor() -> None:
 
 def test_parse_uncalibrated_not_tared_and_errors() -> None:
     diag = parse_serial_line(
-        "[DIAGNOSTIC - UNCALIBRATED] Raw Avg: 12345.0 | Raw Net: 250.0 counts | ThingSpeak upload BLOCKED"
+        "[DIAGNOSTIC - UNCALIBRATED] Raw Avg: 12345.0 | Raw Net: 250.0 counts"
     )
     assert diag.status == "uncalibrated"
     assert diag.raw_avg == pytest.approx(12345.0)
     assert diag.raw_net == pytest.approx(250.0)
     assert diag.weight_g is None
 
-    not_tared = parse_serial_line("[NOT TARED] Raw Avg: 9800.0 counts (empty platform and send 't' to tare)")
+    not_tared = parse_serial_line(
+        "[NOT TARED] Raw Avg: 9800.0 counts (empty platform and send 't' to tare)"
+    )
     assert not_tared.status == "not_tared"
     assert not_tared.raw_avg == pytest.approx(9800.0)
 
-    err = parse_serial_line("[ERROR] HX711 timeout while reading 10 samples. Skipping reading.")
+    err = parse_serial_line(
+        "[ERROR] HX711 timeout while reading 10 samples. Skipping reading."
+    )
     assert err.status == "sensor_error"
     assert err.weight_g is None
 
-    cal_factor = parse_serial_line("[CAL] Calculated calibration factor (counts/g): 385.1250")
+    cal_factor = parse_serial_line(
+        "[CAL] Calculated calibration factor (counts/g): 883.6947"
+    )
     assert cal_factor.status == "cal_factor"
-    assert cal_factor.calibration_factor == pytest.approx(385.125)
+    assert cal_factor.calibration_factor == pytest.approx(883.6947)
+
+    ok_cal = parse_serial_line("[OK] Using calibration factor: 883.6947 counts/g")
+    assert ok_cal.status == "info"
+    assert ok_cal.calibration_factor == pytest.approx(883.6947)
 
     unknown = parse_serial_line("garbled noise $$$")
     assert unknown.status == "unknown"
@@ -99,7 +113,6 @@ def test_serial_manager_lifecycle_commands_and_export() -> None:
     manager = SerialMonitorManager(serial_factory=factory, stale_timeout_s=5.0)
     manager.connect("COM99", baudrate=115200)
 
-    # Allow background thread to consume the 2 queued lines
     time.sleep(0.15)
     snap = manager.get_snapshot()
 
@@ -110,7 +123,6 @@ def test_serial_manager_lifecycle_commands_and_export() -> None:
     assert snap["latest_weight_kg"] == pytest.approx(0.2505)
     assert len(snap["history"]) == 2
 
-    # Send tare and calibration commands
     assert manager.send_command("t") is True
     assert manager.send_command("c") is True
     assert fake_ports[0].written == [b"t\n", b"c\n"]
@@ -118,27 +130,95 @@ def test_serial_manager_lifecycle_commands_and_export() -> None:
     with pytest.raises(ValueError, match="Unsupported"):
         manager.send_command("z")
 
-    # Export CSV
     csv_text = manager.export_history_csv()
     exported = pd.read_csv(io.StringIO(csv_text))
-    assert list(exported.columns) == ["timestamp", "weight_g", "weight_kg", "port", "data_source"]
+    assert list(exported.columns) == [
+        "timestamp",
+        "weight_g",
+        "weight_kg",
+        "port",
+        "data_source",
+    ]
     assert len(exported) == 2
     assert (exported["data_source"] == "hardware_serial").all()
 
     manager.disconnect()
     assert manager.get_snapshot()["connected"] is False
+    assert manager.get_snapshot()["latest_weight_g"] is None
     assert fake_ports[0].closed is True
 
 
-def test_serial_manager_stale_detection() -> None:
+def test_unrelated_logs_and_malformed_lines_do_not_keep_weight_fresh() -> None:
     manager = SerialMonitorManager(
         serial_factory=lambda port, baudrate, timeout=0.5: _FakeSerial(port, baudrate, timeout),
-        stale_timeout_s=0.05,
+        stale_timeout_s=0.08,
     )
     manager.connect("COM88", baudrate=115200)
-    time.sleep(0.2)
+    time.sleep(0.05)
+
+    # Ingest a valid weight, then wait past stale_timeout_s while feeding unrelated/malformed lines
+    manager.ingest_line("Net Weight: 500.0 g")
+    assert manager.get_snapshot()["is_stale"] is False
+    assert manager.get_snapshot()["latest_weight_g"] == pytest.approx(500.0)
+
+    time.sleep(0.12)
+    manager.ingest_line("garbled noise $$$")
+    manager.ingest_line("[OK] Using calibration factor: 883.6947 counts/g")
+
     snap = manager.get_snapshot()
-    assert snap["connected"] is True
     assert snap["is_stale"] is True
     assert snap["sensor_status"] == "stale"
+    assert snap["latest_weight_g"] is None
+    assert snap["latest_weight_kg"] is None
     manager.disconnect()
+
+
+def test_tare_error_calibration_and_reconnect_invalidate_old_weight() -> None:
+    manager = SerialMonitorManager(
+        serial_factory=lambda port, baudrate, timeout=0.5: _FakeSerial(port, baudrate, timeout),
+        stale_timeout_s=5.0,
+    )
+    manager.connect("COM77", baudrate=115200)
+    time.sleep(0.1)
+
+    # Tare clears old weight
+    manager.ingest_line("Net Weight: 300.0 g")
+    assert manager.get_snapshot()["latest_weight_g"] == pytest.approx(300.0)
+    manager.ingest_line("[TARE] Complete. Offset = 12345")
+    assert manager.get_snapshot()["latest_weight_g"] is None
+
+    # Sensor error clears old weight
+    manager.ingest_line("Net Weight: 310.0 g")
+    manager.ingest_line("[ERROR] HX711 timeout while reading 10 samples. Skipping reading.")
+    assert manager.get_snapshot()["sensor_status"] == "sensor_error"
+    assert manager.get_snapshot()["latest_weight_g"] is None
+
+    # Calibration change clears old weight and updates factor
+    manager.ingest_line("Net Weight: 320.0 g")
+    manager.ingest_line("[CAL] Calculated calibration factor (counts/g): 883.6947")
+    assert manager.get_snapshot()["latest_weight_g"] is None
+    assert manager.get_snapshot()["calibration_factor"] == pytest.approx(883.6947)
+
+    # Reconnect clears old weight
+    manager.ingest_line("Net Weight: 330.0 g")
+    manager.connect("COM77", baudrate=115200)
+    assert manager.get_snapshot()["latest_weight_g"] is None
+    manager.disconnect()
+
+
+def test_port_closed_when_connect_fails_after_open(monkeypatch) -> None:
+    fake_ser = _FakeSerial("COM66", 115200)
+
+    def broken_thread(*args, **kwargs):
+        raise RuntimeError("Thread creation failed")
+
+    monkeypatch.setattr("hardware.serial_reader.threading.Thread", broken_thread)
+
+    manager = SerialMonitorManager(
+        serial_factory=lambda port, baudrate, timeout=0.5: fake_ser,
+    )
+    with pytest.raises(RuntimeError, match="Thread creation failed"):
+        manager.connect("COM66", baudrate=115200)
+
+    assert fake_ser.closed is True
+    assert manager.get_snapshot()["connected"] is False

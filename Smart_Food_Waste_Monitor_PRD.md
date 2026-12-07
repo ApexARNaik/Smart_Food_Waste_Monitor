@@ -6,7 +6,7 @@ Prototype of an IoT weighing bin and ML waste predictor for college canteens · 
 
 The Smart Food Waste Monitor is a working prototype with two parts that run side by side:
 
-1. **Weighing bin (hardware + firmware).** A bin sits on a load-cell platform. An ESP8266 reads the weight through an HX711 amplifier and uploads the net food weight over WiFi to a ThingSpeak channel, which shows a live graph.
+1. **Weighing bin (hardware + firmware).** A bin sits on a load-cell platform. An ESP8266 reads the weight through an HX711 amplifier and streams the net food weight over USB Serial (`115200` baud) to a local Streamlit dashboard, which shows a live graph and CSV export.
 2. **Waste predictor (Python).** A program generates a simulated canteen dataset, then trains models that use the **previous week of meals and their measured waste** to predict the waste of the **next meal**. It reports MAE and RMSE for each model and recommends a preparation quantity.
 
 The brief (Smart Food Waste Monitor: Build Brief) is the governing scope. The Phase-I presentation supplies background and the longer-term vision; anything in it that the brief does not ask for is listed under Future Scope (section 11).
@@ -38,7 +38,7 @@ The brief (Smart Food Waste Monitor: Build Brief) is the governing scope. The Ph
 
 The finished demo must show all three:
 
-1. **Live weighing.** Add food or rice to the bin and the ThingSpeak graph rises within about 20 seconds.
+1. **Live weighing.** Add food or rice to the bin and the live Streamlit weight graph updates within 1–2 seconds over USB Serial.
 2. **Accurate readings.** A known 1 kg weight reads 1000 g ±20 g after calibration.
 3. **Prediction.** The ML program prints the predicted waste for the next meal, the recommended preparation quantity, and MAE and RMSE for every model, trained on the simulated dataset.
 
@@ -49,8 +49,8 @@ The finished demo must show all three:
 | Sense | Bar load cell (10 kg) under platform | Analog signal |
 | Amplify | HX711 | 24-bit digital reading |
 | Process | ESP8266 (NodeMCU) | Tare, 10-sample average, net weight in grams |
-| Transmit | WiFi to ThingSpeak, Field 1 | Net weight every 20 s |
-| Display | ThingSpeak channel graph | Live line chart |
+| Transmit | USB Serial (`115200` baud) | Net weight in grams (`Net Weight: X g`) every ~1 s |
+| Display | Local Streamlit dashboard (`dashboard/app.py`) | Live line chart, tare/calibration controls, CSV export |
 | Predict (separate) | Python script on a laptop | Simulated CSV, model metrics, next-meal prediction |
 
 The hardware path and the ML path are **independent** in this build. The ML script reads only the simulated CSV. The CSV schema (section 8.2) is kept compatible with real readings so they can be swapped in later.
@@ -97,7 +97,7 @@ Wire colours vary by seller. If readings go **negative** when weight is added, s
 
 ## 7. Firmware requirements (Arduino IDE, C++)
 
-**Setup:** install the ESP8266 board package and the libraries *HX711* (Bogdan Necula) and *ThingSpeak* (MathWorks).
+**Setup:** install the ESP8266 board package and the library *HX711* (Bogdan Necula). No Wi-Fi or cloud libraries are required in the final USB-only build.
 
 ### 7.1 Calibration sketch
 
@@ -109,13 +109,11 @@ Wire colours vary by seller. If readings go **negative** when weight is added, s
 
 | ID | Requirement | Priority |
 |---|---|---|
-| FW-4 | Config constants at the top of the file: WiFi SSID, WiFi password, ThingSpeak channel ID, write API key, calibration factor. WiFi credentials change **in one place only**. | Must |
+| FW-4 | Calibration factor configured in one clearly documented place at the top of `waste_monitor.ino` (`883.6947` counts/g). | Must |
 | FW-5 | At start-up, tare with the **empty bin already on the platform**, so only food is counted (net weight = current weight − empty bin). | Must |
-| FW-6 | Every 1 s, average 10 HX711 readings and print net weight in grams to the Serial Monitor. | Must |
-| FW-7 | Every 20 s, upload net weight to ThingSpeak **Field 1** (free plan allows one update per 15 s, so 20 s is safe). | Must |
-| FW-8 | Reconnect automatically if WiFi drops; a failed upload must not block the next weighing cycle. | Should |
-| FW-9 | Print upload status (HTTP code) to Serial for debugging. | Should |
-| FW-10 | Optional tare button on the NodeMCU FLASH button (GPIO0) to re-zero without a restart. | Could |
+| FW-6 | Every 1 s, average 10 HX711 readings and print `Net Weight: X g` over USB Serial (`115200` baud), without silently clamping negative readings. | Must |
+| FW-7 | Handle HX711 timeouts without indefinite blocking and avoid emitting invalid readings as valid weights. | Must |
+| FW-8 | Support Serial command `'t'` to retare and `'c'` to recalibrate with a known 1000 g weight without restarting. | Must |
 
 **Known limitation:** because tare happens at start-up, a power loss while food is in the bin causes that food to be zeroed on restart. The one-page note must say: *power on only with the empty bin in place*.
 
@@ -202,12 +200,11 @@ Recommended preparation: xxx.x kg (consumption + 5% margin)
 
 Bar chart of MAE per model, saved as an image for the report, titled "MAE by model (simulated data)".
 
-## 9. Dashboard (ThingSpeak)
+## 9. Dashboard (Local Streamlit)
 
-- DB-1. One free-plan ThingSpeak channel with **Field 1 named "Food waste (g)"**.
-- DB-2. The channel page's live line graph is the demo dashboard. No custom dashboard code.
-- DB-3. The channel is shared with the team (login or public view).
-- DB-4. Because ThingSpeak stamps each point with its arrival time, no on-device clock is needed.
+- DB-1. A local Streamlit dashboard (`dashboard/app.py`) connects to the ESP8266 over USB Serial (`115200` baud) with automatic COM port detection.
+- DB-2. Live hardware monitoring and simulated ML prediction are kept in completely separate, clearly labelled sections.
+- DB-3. No Wi-Fi, ThingSpeak, or external cloud credentials are required.
 
 ## 10. Acceptance criteria
 
@@ -215,8 +212,8 @@ Bar chart of MAE per model, saved as an image for the report, titled "MAE by mod
 |---|---|---|
 | A1 | Empty bin after start-up | Reads 0 g ±10 g |
 | A2 | 1 kg packet on platform | Reads 1000 g ±20 g |
-| A3 | Add weight, watch ThingSpeak | Graph updates within 20 s |
-| A4 | Change WiFi name and password | Works after editing constants in one place only |
+| A3 | Add weight, watch live dashboard | USB Serial graph updates within ~1–2 s |
+| A4 | Serial commands `'t'` / `'c'` | Tare and 1000 g calibration work over USB Serial without re-uploading |
 | A5 | Run ML program end to end | Prints MAE, RMSE for every model, the best model, next-meal predicted waste and recommended preparation |
 | A6 | Check simulated data labelling | `data_source = simulated` in the CSV, banner in the console, "simulated" in the chart title and the report |
 | A7 | No data leakage | Lag features for each row use only earlier rows |
