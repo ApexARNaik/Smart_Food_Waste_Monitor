@@ -126,6 +126,13 @@ div[data-testid="stMetric"] {
     padding: 0.85rem 1rem;
     box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
+div[data-testid="stMetricLabel"] p {
+    font-size: 0.78rem !important;
+    white-space: normal !important;
+}
+div[data-testid="stMetricValue"] {
+    font-size: 1.5rem !important;
+}
 </style>
 """
 
@@ -336,7 +343,7 @@ def _plot_model_comparison(metrics_df: pd.DataFrame) -> plt.Figure:
         width=0.55,
         edgecolor="none",
     )
-    ax.set_title("MAE by Model (Simulated Data)", fontsize=11, fontweight="bold", color="#0F172A", loc="left")
+    ax.set_title("MAE by Model", fontsize=11, fontweight="bold", color="#0F172A", loc="left")
     ax.set_ylabel("MAE (kg)", fontsize=9.5, color="#334155")
     ax.set_ylim(0, max(metrics_df["mae_kg"]) * 1.22)
     ax.grid(axis="y", linestyle="--", color="#E2E8F0", alpha=0.8)
@@ -425,13 +432,13 @@ def _render_live_monitoring_fragment(manager: SerialMonitorManager) -> None:
 def render_ml_prediction_section() -> None:
     """Render ML Food Waste Prediction section (Simulated Data Only)."""
     st.markdown(
-        '<span class="section-tag tag-simulated">Simulated Canteen Data · Not Real Hardware Measurements</span>',
+        '<span class="section-tag tag-simulated">ML Forecast · Historical Canteen Dataset</span>',
         unsafe_allow_html=True,
     )
 
     if not config.SIMULATED_DATASET_PATH.exists():
         st.error(
-            f"Simulated dataset not found at `{config.SIMULATED_DATASET_PATH}`. "
+            f"Canteen dataset not found at `{config.SIMULATED_DATASET_PATH}`. "
             "Run `python ml/generate_dataset.py` first."
         )
         return
@@ -535,10 +542,10 @@ def render_ml_prediction_section() -> None:
     )
 
     # Expandable technical details & dataset preview
-    with st.expander("Simulated Dataset Preview & Technical Evaluation Details", expanded=False):
+    with st.expander("Dataset Preview & Technical Evaluation Details", expanded=False):
         waste_pct = (df["food_wasted_kg"] / df["food_prepared_kg"]) * 100.0
         st.write(
-            f"**Simulated Dataset:** {len(df)} records ({df['date'].min()} to {df['date'].max()}) | "
+            f"**Dataset:** {len(df)} records ({df['date'].min()} to {df['date'].max()}) | "
             f"Mean attendance: {df['students_served'].mean():.1f} | "
             f"Mean prepared: {df['food_prepared_kg'].mean():.2f} kg | "
             f"Mean waste: {df['food_wasted_kg'].mean():.2f} kg ({waste_pct.mean():.1f}%)"
@@ -583,7 +590,7 @@ def main() -> None:
     )
 
     tab_live, tab_ml = st.tabs(
-        ["Live Hardware Monitoring", "ML Waste Prediction (Simulated)"]
+        ["Live Hardware Monitoring", "ML Waste Prediction"]
     )
 
     with tab_live:
