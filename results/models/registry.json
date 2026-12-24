@@ -1,0 +1,34 @@
+{
+  "model_version": "v1.0-bootstrap",
+  "training_timestamp": "2026-12-24T08:37:09.849290+00:00",
+  "simulated_record_count": 207,
+  "real_record_count": 0,
+  "split_counts": {
+    "warmup": 21,
+    "train": 165,
+    "validation": 42,
+    "test": 42
+  },
+  "consumption_model": {
+    "best_name": "Gradient Boosting Regressor",
+    "val_mae_kg": 0.1779,
+    "val_rmse_kg": 0.2318,
+    "val_r2": 0.9769,
+    "test_mae_kg": 0.2252,
+    "test_rmse_kg": 0.2916,
+    "test_r2": 0.9635,
+    "artifact_path": "C:\\Users\\Atul RN\\Downloads\\FoodWaste_Model\\results\\models\\consumption_pipeline.joblib"
+  },
+  "waste_model": {
+    "best_name": "Linear Regression",
+    "val_mae_kg": 0.1672,
+    "val_rmse_kg": 0.2165,
+    "val_r2": 0.9377,
+    "test_mae_kg": 0.2008,
+    "test_rmse_kg": 0.293,
+    "test_r2": 0.8447,
+    "artifact_path": "C:\\Users\\Atul RN\\Downloads\\FoodWaste_Model\\results\\models\\waste_pipeline.joblib"
+  },
+  "max_predicted_waste_kg": 2.5,
+  "data_source": "simulated"
+}

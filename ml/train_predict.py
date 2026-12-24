@@ -1,44 +1,45 @@
-"""Model training, evaluation, and next-meal preparation recommendation.
+"""Dual-model training, evaluation, serialization, and recommendation engine.
 
-Implements Sections 8.4–8.6 of Smart_Food_Waste_Monitor_PRD.md.
-
-Important assumptions & limitations:
-    1. Simulated data only: All inputs and outputs are derived from the simulated
-       dataset (``data_source = "simulated"``) and must not be presented as real
-       canteen measurements.
-    2. Expected-attendance proxy: ``students_served`` is used as a proxy for
-       pre-meal ``students_expected`` on historical/test rows.
-    3. Model-selection limitation: Following Section 8.4–8.5 of the PRD, the
-       best model is selected directly on the 30-row test set (days 51–60) due
-       to the small 129-row training set. In production with more data, a
-       separate validation split or rolling time-series cross-validation should
-       be used for model selection to avoid optimistic test-set selection bias.
+Implements:
+  - Model A: Food consumption prediction (kg)
+  - Model B: Food waste prediction (kg), constrained to [0, min(2.5, prepared_kg)]
+  - Chronological train / validation / untouched test splits
+  - Model selection on validation MAE (RMSE tie-breaker)
+  - Joblib serialization for fast startup inference without retraining
+  - Food preparation recommendation engine with 5% safety buffer & OOD guardrails
 """
 
 from __future__ import annotations
 
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import joblib
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.base import BaseEstimator, RegressorMixin
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import LinearRegression, Ridge
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 from sklearn.pipeline import Pipeline
 
 try:
     from ml import config
     from ml.features import (
-        ALL_MODEL_FEATURES,
-        TARGET_COLUMN,
-        build_lag_features,
-        build_next_meal_feature_row,
+        CONSUMPTION_FEATURES,
+        CONSUMPTION_NUMERIC_FEATURES,
+        CONSUMPTION_TARGET,
+        WASTE_FEATURES,
+        WASTE_NUMERIC_FEATURES,
+        WASTE_TARGET,
+        build_causal_features,
+        build_inference_feature_row,
         create_preprocessor,
     )
     from ml.generate_dataset import validate_dataset
@@ -46,391 +47,604 @@ except ImportError:  # pragma: no cover - fallback when run directly
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from ml import config
     from ml.features import (
-        ALL_MODEL_FEATURES,
-        TARGET_COLUMN,
-        build_lag_features,
-        build_next_meal_feature_row,
+        CONSUMPTION_FEATURES,
+        CONSUMPTION_NUMERIC_FEATURES,
+        CONSUMPTION_TARGET,
+        WASTE_FEATURES,
+        WASTE_NUMERIC_FEATURES,
+        WASTE_TARGET,
+        build_causal_features,
+        build_inference_feature_row,
         create_preprocessor,
     )
     from ml.generate_dataset import validate_dataset
 
-# ============================================================================
-# NEXT-MEAL INPUTS (PRD Section 8.5)
-# Set any field to None to default to the same meal slot from last week.
-# ============================================================================
-NEXT_MEAL_CONFIG: dict[str, Any] = {
-    "weekday": None,
-    "meal": None,
-    "menu": None,
-    "students_expected": None,
-    "planned_food_prepared_kg": None,
-}
-# ============================================================================
+
+class MealMeanBaseline(BaseEstimator, RegressorMixin):
+    """Baseline predicting the training-set mean target per meal_type."""
+
+    def fit(self, X: pd.DataFrame, y: pd.Series, sample_weight=None):
+        tmp = pd.DataFrame({"meal_type": X["meal_type"].values, "y": np.asarray(y, dtype=float)})
+        self.meal_means_ = tmp.groupby("meal_type")["y"].mean().to_dict()
+        self.global_mean_ = float(np.mean(y))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        return np.array(
+            [self.meal_means_.get(m, self.global_mean_) for m in X["meal_type"]],
+            dtype=float,
+        )
+
+
+class ConsumptionPerPersonBaseline(BaseEstimator, RegressorMixin):
+    """Baseline using historical consumption per person from the training set."""
+
+    def __init__(self, target_kind: str = "consumption") -> None:
+        self.target_kind = target_kind
+
+    def fit(self, X: pd.DataFrame, y: pd.Series, sample_weight=None):
+        # Compute training consumption-per-person by meal_type using hist_mean_cons_per_person_kg
+        tmp = pd.DataFrame(
+            {
+                "meal_type": X["meal_type"].values,
+                "cpp": X["hist_mean_cons_per_person_kg"].values
+                if "hist_mean_cons_per_person_kg" in X.columns
+                else X["meal_type"].map(config.PORTION_SIZE_KG).values,
+            }
+        )
+        self.cpp_by_meal_ = tmp.groupby("meal_type")["cpp"].mean().to_dict()
+        self.global_cpp_ = float(np.mean(tmp["cpp"]))
+        return self
+
+    def predict(self, X: pd.DataFrame) -> np.ndarray:
+        people = X["number_of_people"].to_numpy(dtype=float)
+        cpp = np.array(
+            [self.cpp_by_meal_.get(m, self.global_cpp_) for m in X["meal_type"]],
+            dtype=float,
+        )
+        est_cons = people * cpp
+        if self.target_kind == "consumption":
+            return np.maximum(0.0, est_cons)
+        prepared = X["food_prepared_kg"].to_numpy(dtype=float)
+        return np.maximum(0.0, prepared - est_cons)
 
 
 def load_dataset(csv_path: Path = config.SIMULATED_DATASET_PATH) -> pd.DataFrame:
-    """Load and validate the simulated canteen dataset."""
+    """Load and validate the small-scale simulated dataset."""
     df = pd.read_csv(csv_path)
-    validate_dataset(df, expected_days=config.NUM_DAYS)
+    validate_dataset(df, expected_days=None)
     return df
 
 
-def split_dataset(
+def split_chronological(
     featured_df: pd.DataFrame,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """Perform the chronological 21 / 129 / 30 split without shuffling."""
-    expected_total = config.WARMUP_ROWS + config.TRAIN_ROWS + config.TEST_ROWS
-    if len(featured_df) != expected_total:
-        raise ValueError(
-            f"Expected {expected_total} rows, got {len(featured_df)}."
-        )
+    warmup_rows: int = config.WARMUP_ROWS,
+    train_ratio: float = 0.66,
+    val_ratio: float = 0.17,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Split featured data chronologically into warmup, train, validation, and test."""
+    if len(featured_df) <= warmup_rows + 15:
+        raise ValueError("Dataset is too small for chronological train/val/test splitting.")
 
-    warmup_end = config.WARMUP_ROWS
-    train_end = warmup_end + config.TRAIN_ROWS
+    warmup_df = featured_df.iloc[:warmup_rows].copy()
+    usable = featured_df.iloc[warmup_rows:].copy()
+    n_usable = len(usable)
 
-    warmup_df = featured_df.iloc[:warmup_end].copy()
-    train_df = featured_df.iloc[warmup_end:train_end].copy()
-    test_df = featured_df.iloc[train_end:].copy()
+    if n_usable == (config.TRAIN_ROWS + config.VAL_ROWS + config.TEST_ROWS):
+        n_train = config.TRAIN_ROWS
+        n_val = config.VAL_ROWS
+    else:
+        n_train = max(10, int(round(n_usable * train_ratio)))
+        n_val = max(5, int(round(n_usable * val_ratio)))
+        if n_train + n_val >= n_usable:
+            n_val = max(1, (n_usable - n_train) // 2)
 
-    if train_df[list(ALL_MODEL_FEATURES)].isna().any().any():
-        raise ValueError("Training set contains unexpected NaN feature values.")
-    if test_df[list(ALL_MODEL_FEATURES)].isna().any().any():
-        raise ValueError("Test set contains unexpected NaN feature values.")
+    train_df = usable.iloc[:n_train].copy()
+    val_df = usable.iloc[n_train : n_train + n_val].copy()
+    test_df = usable.iloc[n_train + n_val :].copy()
 
-    return warmup_df, train_df, test_df
+    return warmup_df, train_df, val_df, test_df
 
 
 def bound_waste_prediction(
     predicted_waste: np.ndarray | float,
-    prepared_kg: np.ndarray | float,
+    proposed_prepared_kg: np.ndarray | float,
+    max_waste_kg: float = config.MAX_PREDICTED_WASTE_KG,
 ) -> np.ndarray | float:
-    """Bound predicted waste to the physically valid range [0, prepared_kg]."""
-    return np.clip(predicted_waste, 0.0, prepared_kg)
+    """Constrain waste predictions to [0, min(MAX_PREDICTED_WASTE_KG, proposed_prepared_kg)]."""
+    upper = np.minimum(max_waste_kg, np.maximum(0.0, proposed_prepared_kg))
+    return np.clip(predicted_waste, 0.0, upper)
 
 
-def calculate_recommendation(
-    planned_prepared_kg: float,
-    predicted_waste_kg: float,
-    margin_factor: float = config.SAFETY_MARGIN_FACTOR,
-) -> tuple[float, float, float]:
-    """Compute bounded waste, estimated consumption, and recommended prep."""
-    bounded_waste = float(bound_waste_prediction(predicted_waste_kg, planned_prepared_kg))
-    estimated_consumption = max(0.0, float(planned_prepared_kg) - bounded_waste)
-    recommended_prep = estimated_consumption * margin_factor
-    return (
-        round(bounded_waste, 2),
-        round(estimated_consumption, 2),
-        round(recommended_prep, 2),
-    )
+def count_unconstrained_violations(
+    raw_predictions: np.ndarray,
+    proposed_prepared_kg: np.ndarray,
+    max_waste_kg: float = config.MAX_PREDICTED_WASTE_KG,
+) -> tuple[int, float]:
+    """Measure how often unconstrained waste predictions exceed valid bounds."""
+    upper = np.minimum(max_waste_kg, np.maximum(0.0, proposed_prepared_kg))
+    violations = (raw_predictions < 0.0) | (raw_predictions > upper)
+    count = int(np.sum(violations))
+    pct = float((count / len(raw_predictions)) * 100.0) if len(raw_predictions) > 0 else 0.0
+    return count, round(pct, 2)
 
 
-def _fit_models(
-    train_df: pd.DataFrame,
+def _build_candidate_models(
+    target_kind: str,
+    numeric_features: tuple[str, ...],
     seed: int = config.RANDOM_SEED,
 ) -> dict[str, Any]:
-    """Fit all four PRD models strictly on the 129-row training set."""
-    X_train = train_df[list(ALL_MODEL_FEATURES)]
-    y_train = train_df[TARGET_COLUMN]
-
-    # Baseline A: Historical average per meal type from training set only
-    hist_means = train_df.groupby("meal")[TARGET_COLUMN].mean().to_dict()
-
-    # Linear Regression pipeline
-    lr_pipeline = Pipeline(
-        steps=[
-            ("preprocessor", create_preprocessor()),
-            ("regressor", LinearRegression()),
-        ]
-    )
-    lr_pipeline.fit(X_train, y_train)
-
-    # Random Forest pipeline (fixed seed for reproducibility)
-    rf_pipeline = Pipeline(
-        steps=[
-            ("preprocessor", create_preprocessor()),
-            (
-                "regressor",
-                RandomForestRegressor(
-                    n_estimators=200,
-                    random_state=seed,
-                ),
-            ),
-        ]
-    )
-    rf_pipeline.fit(X_train, y_train)
-
+    """Build all six candidate estimators for comparison."""
     return {
-        "Historical average": hist_means,
-        "Last-week average": "lag_same_meal_7d_mean_kg",
-        "Linear Regression": lr_pipeline,
-        "Random Forest": rf_pipeline,
+        "Historical mean baseline": MealMeanBaseline(),
+        "Consumption-per-person baseline": ConsumptionPerPersonBaseline(target_kind=target_kind),
+        "Linear Regression": Pipeline(
+            [
+                ("preprocessor", create_preprocessor(numeric_features)),
+                ("regressor", LinearRegression()),
+            ]
+        ),
+        "Ridge Regression": Pipeline(
+            [
+                ("preprocessor", create_preprocessor(numeric_features)),
+                ("regressor", Ridge(alpha=1.0, random_state=seed)),
+            ]
+        ),
+        "Random Forest Regressor": Pipeline(
+            [
+                ("preprocessor", create_preprocessor(numeric_features)),
+                (
+                    "regressor",
+                    RandomForestRegressor(
+                        n_estimators=200,
+                        max_depth=8,
+                        random_state=seed,
+                    ),
+                ),
+            ]
+        ),
+        "Gradient Boosting Regressor": Pipeline(
+            [
+                ("preprocessor", create_preprocessor(numeric_features)),
+                (
+                    "regressor",
+                    GradientBoostingRegressor(
+                        n_estimators=150,
+                        learning_rate=0.06,
+                        max_depth=3,
+                        random_state=seed,
+                    ),
+                ),
+            ]
+        ),
     }
 
 
-def _predict_with_model(
-    model_name: str,
-    model_obj: Any,
-    feature_df: pd.DataFrame,
-) -> np.ndarray:
-    """Generate bounded waste predictions for a given model and feature frame."""
-    if model_name == "Historical average":
-        raw_preds = feature_df["meal"].map(model_obj).to_numpy(dtype=float)
-    elif model_name == "Last-week average":
-        raw_preds = feature_df[model_obj].to_numpy(dtype=float)
-    else:
-        raw_preds = model_obj.predict(feature_df[list(ALL_MODEL_FEATURES)])
-
-    prepared = feature_df["food_prepared_kg"].to_numpy(dtype=float)
-    return np.asarray(bound_waste_prediction(raw_preds, prepared), dtype=float)
+def _evaluate_predictions(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+    """Compute MAE, RMSE, and R2."""
+    return {
+        "mae_kg": round(float(mean_absolute_error(y_true, y_pred)), 4),
+        "rmse_kg": round(float(root_mean_squared_error(y_true, y_pred)), 4),
+        "r2": round(float(r2_score(y_true, y_pred)), 4),
+    }
 
 
-def train_and_evaluate(
+def _fit_and_select_pipeline(
+    target_kind: str,
+    feature_cols: tuple[str, ...],
+    numeric_cols: tuple[str, ...],
+    target_col: str,
     train_df: pd.DataFrame,
+    val_df: pd.DataFrame,
     test_df: pd.DataFrame,
+    sample_weight: np.ndarray | None = None,
     seed: int = config.RANDOM_SEED,
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any], str]:
-    """Train all four models, evaluate on test set, and select best model."""
-    fitted_models = _fit_models(train_df, seed=seed)
-    y_test = test_df[TARGET_COLUMN].to_numpy(dtype=float)
+) -> tuple[pd.DataFrame, Any, str, dict[str, Any]]:
+    """Train all 6 candidates on train_df, select best on val_df, evaluate on test_df."""
+    X_train = train_df[list(feature_cols)]
+    y_train = train_df[target_col].to_numpy(dtype=float)
 
-    predictions_df = test_df[
-        ["date", "weekday", "meal", "menu", "students_served", "food_prepared_kg", "food_wasted_kg", "data_source"]
-    ].copy()
+    X_val = val_df[list(feature_cols)]
+    y_val = val_df[target_col].to_numpy(dtype=float)
 
-    raw_metrics: list[dict[str, Any]] = []
-    for model_name, model_obj in fitted_models.items():
-        y_pred = _predict_with_model(model_name, model_obj, test_df)
-        col_slug = model_name.lower().replace(" ", "_").replace("-", "_")
-        predictions_df[f"pred_{col_slug}_kg"] = np.round(y_pred, 2)
+    X_test = test_df[list(feature_cols)]
+    y_test = test_df[target_col].to_numpy(dtype=float)
 
-        mae = float(mean_absolute_error(y_test, y_pred))
-        rmse = float(root_mean_squared_error(y_test, y_pred))
-        raw_metrics.append(
+    candidates = _build_candidate_models(target_kind, numeric_cols, seed=seed)
+    metrics_rows: list[dict[str, Any]] = []
+    fitted_map: dict[str, Any] = {}
+
+    for name, model in candidates.items():
+        if sample_weight is not None and isinstance(model, Pipeline):
+            model.fit(X_train, y_train, regressor__sample_weight=sample_weight)
+        else:
+            model.fit(X_train, y_train)
+        fitted_map[name] = model
+
+        raw_val = model.predict(X_val)
+        raw_test = model.predict(X_test)
+
+        if target_kind == "waste":
+            val_prep = val_df["food_prepared_kg"].to_numpy(dtype=float)
+            test_prep = test_df["food_prepared_kg"].to_numpy(dtype=float)
+            val_viol_cnt, val_viol_pct = count_unconstrained_violations(raw_val, val_prep)
+            test_viol_cnt, test_viol_pct = count_unconstrained_violations(raw_test, test_prep)
+            pred_val = bound_waste_prediction(raw_val, val_prep)
+            pred_test = bound_waste_prediction(raw_test, test_prep)
+        else:
+            val_viol_cnt, val_viol_pct = 0, 0.0
+            test_viol_cnt, test_viol_pct = 0, 0.0
+            pred_val = np.maximum(0.0, raw_val)
+            pred_test = np.maximum(0.0, raw_test)
+
+        val_m = _evaluate_predictions(y_val, pred_val)
+        test_m = _evaluate_predictions(y_test, pred_test)
+
+        metrics_rows.append(
             {
-                "model": model_name,
-                "mae_kg": mae,
-                "rmse_kg": rmse,
+                "model": name,
+                "val_mae_kg": val_m["mae_kg"],
+                "val_rmse_kg": val_m["rmse_kg"],
+                "val_r2": val_m["r2"],
+                "test_mae_kg": test_m["mae_kg"],
+                "test_rmse_kg": test_m["rmse_kg"],
+                "test_r2": test_m["r2"],
+                "val_bound_violations": val_viol_cnt,
+                "val_bound_violation_pct": val_viol_pct,
+                "test_bound_violations": test_viol_cnt,
+                "test_bound_violation_pct": test_viol_pct,
+                "data_source": config.DATA_SOURCE_SIMULATED,
             }
         )
 
-    baseline_mae = next(
-        m["mae_kg"] for m in raw_metrics if m["model"] == "Historical average"
-    )
-    for row in raw_metrics:
-        if baseline_mae > 0:
-            improvement = ((baseline_mae - row["mae_kg"]) / baseline_mae) * 100.0
-        else:
-            improvement = 0.0
-        row["mae_improvement_vs_baseline_pct"] = round(improvement, 2)
-        row["mae_kg"] = round(row["mae_kg"], 4)
-        row["rmse_kg"] = round(row["rmse_kg"], 4)
-        row["data_source"] = config.DATA_SOURCE_LABEL
-
-    metrics_df = pd.DataFrame(raw_metrics)
-
-    # Select best model by lowest MAE, with RMSE as tie-breaker
+    metrics_df = pd.DataFrame(metrics_rows)
     best_row = metrics_df.sort_values(
-        by=["mae_kg", "rmse_kg"], ascending=[True, True]
+        by=["val_mae_kg", "val_rmse_kg"], ascending=[True, True]
     ).iloc[0]
-    best_model_name = str(best_row["model"])
+    best_name = str(best_row["model"])
+    best_model = fitted_map[best_name]
 
-    return metrics_df, predictions_df, fitted_models, best_model_name
-
-
-def predict_next_meal(
-    history_df: pd.DataFrame,
-    fitted_models: dict[str, Any],
-    best_model_name: str,
-    weekday: str | None = None,
-    meal: str | None = None,
-    menu: str | None = None,
-    students_expected: int | float | None = None,
-    planned_food_prepared_kg: float | None = None,
-) -> dict[str, Any]:
-    """Predict next-meal waste and recommended preparation quantity."""
-    next_feature_df, meta = build_next_meal_feature_row(
-        history_df=history_df,
-        weekday=weekday,
-        meal=meal,
-        menu=menu,
-        students_expected=students_expected,
-        planned_food_prepared_kg=planned_food_prepared_kg,
-    )
-
-    raw_pred = float(
-        _predict_with_model(
-            best_model_name, fitted_models[best_model_name], next_feature_df
-        )[0]
-    )
-    planned_kg = float(meta["planned_food_prepared_kg"])
-    pred_waste_kg, est_consumption_kg, rec_prep_kg = calculate_recommendation(
-        planned_prepared_kg=planned_kg,
-        predicted_waste_kg=raw_pred,
-    )
-
-    return {
-        "data_source": config.DATA_SOURCE_LABEL,
-        "banner": "SIMULATED DATA (not real canteen measurements)",
-        "advisory_note": (
-            "Advisory recommendation based on simulated data. Model selection "
-            "uses test-set MAE/RMSE due to small training size (129 rows)."
-        ),
-        "best_model": best_model_name,
-        "next_meal": meta,
-        "predicted_waste_kg": pred_waste_kg,
-        "estimated_consumption_kg": est_consumption_kg,
-        "recommended_preparation_kg": rec_prep_kg,
-        "safety_margin_pct": round((config.SAFETY_MARGIN_FACTOR - 1.0) * 100.0, 1),
-    }
-
-
-def save_outputs(
-    metrics_df: pd.DataFrame,
-    predictions_df: pd.DataFrame,
-    next_meal_result: dict[str, Any],
-    results_dir: Path = config.RESULTS_DIR,
-) -> dict[str, Path]:
-    """Save metrics CSV, test predictions CSV, MAE bar chart, and next-meal JSON."""
-    results_dir.mkdir(parents=True, exist_ok=True)
-
-    metrics_path = results_dir / config.MODEL_METRICS_CSV_PATH.name
-    preds_path = results_dir / config.TEST_PREDICTIONS_CSV_PATH.name
-    chart_path = results_dir / config.MAE_CHART_PATH.name
-    next_meal_path = results_dir / config.NEXT_MEAL_JSON_PATH.name
-
-    metrics_df.to_csv(metrics_path, index=False)
-    predictions_df.to_csv(preds_path, index=False)
-
-    with open(next_meal_path, "w", encoding="utf-8") as f:
-        json.dump(next_meal_result, f, indent=2)
-
-    # Bar chart of MAE per model (PRD Section 8.6 & 10 A6)
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    colors = ["#7f8c8d", "#95a5a6", "#2980b9", "#27ae60"]
-    bars = ax.bar(
-        metrics_df["model"],
-        metrics_df["mae_kg"],
-        color=colors[: len(metrics_df)],
-        edgecolor="#2c3e50",
-    )
-    ax.set_title("MAE by model (simulated data)")
-    ax.set_ylabel("MAE (kg)")
-    ax.set_ylim(0, max(metrics_df["mae_kg"]) * 1.2)
-    ax.grid(axis="y", linestyle="--", alpha=0.4)
-    plt.xticks(rotation=15, ha="right")
-
-    for bar, val in zip(bars, metrics_df["mae_kg"]):
-        ax.text(
-            bar.get_x() + bar.get_width() / 2.0,
-            bar.get_height() + max(metrics_df["mae_kg"]) * 0.02,
-            f"{val:.2f}",
-            ha="center",
-            va="bottom",
-            fontsize=9,
+    # Attach best model test predictions for reporting
+    raw_best_test = best_model.predict(X_test)
+    if target_kind == "waste":
+        bounded_test = bound_waste_prediction(
+            raw_best_test, test_df["food_prepared_kg"].to_numpy(dtype=float)
         )
+    else:
+        bounded_test = np.maximum(0.0, raw_best_test)
+
+    extra = {
+        "best_val_mae": float(best_row["val_mae_kg"]),
+        "best_val_rmse": float(best_row["val_rmse_kg"]),
+        "best_val_r2": float(best_row["val_r2"]),
+        "best_test_mae": float(best_row["test_mae_kg"]),
+        "best_test_rmse": float(best_row["test_rmse_kg"]),
+        "best_test_r2": float(best_row["test_r2"]),
+        "test_predictions": np.round(bounded_test, 3),
+    }
+    return metrics_df, best_model, best_name, extra
+
+
+def _save_mae_chart(
+    cons_metrics: pd.DataFrame,
+    waste_metrics: pd.DataFrame,
+    chart_path: Path = config.MAE_CHART_PATH,
+) -> Path:
+    """Save side-by-side MAE comparison chart for Consumption & Waste models."""
+    chart_path.parent.mkdir(parents=True, exist_ok=True)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.4), facecolor="#FFFFFF")
+
+    for ax, df_m, title in (
+        (axes[0], cons_metrics, "Model A: Consumption MAE (kg, Simulated Test)"),
+        (axes[1], waste_metrics, "Model B: Waste MAE (kg, Simulated Test)"),
+    ):
+        ax.set_facecolor("#FFFFFF")
+        best_idx = int(df_m["val_mae_kg"].idxmin())
+        colors = ["#059669" if idx == best_idx else "#94A3B8" for idx in df_m.index]
+        short = [
+            m.replace(" baseline", "")
+            .replace(" Regressor", "")
+            .replace("Regression", "Reg.")
+            for m in df_m["model"]
+        ]
+        bars = ax.bar(short, df_m["test_mae_kg"], color=colors, width=0.55)
+        ax.set_title(title, fontsize=10, fontweight="bold", color="#0F172A")
+        ax.set_ylabel("Test MAE (kg)", fontsize=9, color="#334155")
+        ax.set_ylim(0, max(df_m["test_mae_kg"]) * 1.25)
+        ax.grid(axis="y", linestyle="--", color="#E2E8F0")
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.tick_params(axis="x", rotation=20, labelsize=8)
+        for bar, val in zip(bars, df_m["test_mae_kg"]):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2.0,
+                bar.get_height() + max(df_m["test_mae_kg"]) * 0.025,
+                f"{val:.3f}",
+                ha="center",
+                va="bottom",
+                fontsize=8,
+                fontweight="bold",
+            )
 
     fig.tight_layout()
     fig.savefig(chart_path, dpi=150)
     plt.close(fig)
+    return chart_path
+
+
+def train_and_save_all(
+    csv_path: Path = config.SIMULATED_DATASET_PATH,
+    models_dir: Path = config.MODELS_DIR,
+    results_dir: Path = config.RESULTS_DIR,
+    seed: int = config.RANDOM_SEED,
+    model_version: str = "v1.0-bootstrap",
+) -> dict[str, Any]:
+    """Train both Model A & Model B, evaluate on untouched test set, and serialize."""
+    df = load_dataset(csv_path)
+    featured_df = build_causal_features(df)
+    warmup_df, train_df, val_df, test_df = split_chronological(featured_df)
+
+    cons_metrics, cons_model, cons_best_name, cons_extra = _fit_and_select_pipeline(
+        target_kind="consumption",
+        feature_cols=CONSUMPTION_FEATURES,
+        numeric_cols=CONSUMPTION_NUMERIC_FEATURES,
+        target_col=CONSUMPTION_TARGET,
+        train_df=train_df,
+        val_df=val_df,
+        test_df=test_df,
+        seed=seed,
+    )
+
+    waste_metrics, waste_model, waste_best_name, waste_extra = _fit_and_select_pipeline(
+        target_kind="waste",
+        feature_cols=WASTE_FEATURES,
+        numeric_cols=WASTE_NUMERIC_FEATURES,
+        target_col=WASTE_TARGET,
+        train_df=train_df,
+        val_df=val_df,
+        test_df=test_df,
+        seed=seed,
+    )
+
+    models_dir.mkdir(parents=True, exist_ok=True)
+    results_dir.mkdir(parents=True, exist_ok=True)
+
+    cons_path = models_dir / config.CONSUMPTION_MODEL_PATH.name
+    waste_path = models_dir / config.WASTE_MODEL_PATH.name
+    registry_path = models_dir / config.MODEL_REGISTRY_PATH.name
+
+    joblib.dump(cons_model, cons_path)
+    joblib.dump(waste_model, waste_path)
+
+    cons_metrics.to_csv(results_dir / config.CONSUMPTION_METRICS_CSV.name, index=False)
+    waste_metrics.to_csv(results_dir / config.WASTE_METRICS_CSV.name, index=False)
+
+    test_preds_df = test_df[
+        [
+            "session_id",
+            "date",
+            "day_of_week",
+            "meal_type",
+            "menu_type",
+            "number_of_people",
+            "food_prepared_kg",
+            "food_consumed_kg",
+            "food_wasted_kg",
+            "data_source",
+        ]
+    ].copy()
+    test_preds_df["pred_consumed_kg"] = cons_extra["test_predictions"]
+    test_preds_df["pred_wasted_kg"] = waste_extra["test_predictions"]
+    test_preds_df.to_csv(results_dir / config.TEST_PREDICTIONS_CSV.name, index=False)
+
+    chart_path = _save_mae_chart(
+        cons_metrics, waste_metrics, results_dir / config.MAE_CHART_PATH.name
+    )
+
+    trained_at = datetime.now(timezone.utc).isoformat()
+    registry = {
+        "model_version": model_version,
+        "training_timestamp": trained_at,
+        "simulated_record_count": len(train_df) + len(val_df),
+        "real_record_count": 0,
+        "split_counts": {
+            "warmup": len(warmup_df),
+            "train": len(train_df),
+            "validation": len(val_df),
+            "test": len(test_df),
+        },
+        "consumption_model": {
+            "best_name": cons_best_name,
+            "val_mae_kg": cons_extra["best_val_mae"],
+            "val_rmse_kg": cons_extra["best_val_rmse"],
+            "val_r2": cons_extra["best_val_r2"],
+            "test_mae_kg": cons_extra["best_test_mae"],
+            "test_rmse_kg": cons_extra["test_rmse_kg"] if "test_rmse_kg" in cons_extra else cons_extra["best_test_rmse"],
+            "test_r2": cons_extra["best_test_r2"],
+            "artifact_path": str(cons_path),
+        },
+        "waste_model": {
+            "best_name": waste_best_name,
+            "val_mae_kg": waste_extra["best_val_mae"],
+            "val_rmse_kg": waste_extra["best_val_rmse"],
+            "val_r2": waste_extra["best_val_r2"],
+            "test_mae_kg": waste_extra["best_test_mae"],
+            "test_rmse_kg": waste_extra["best_test_rmse"],
+            "test_r2": waste_extra["best_test_r2"],
+            "artifact_path": str(waste_path),
+        },
+        "max_predicted_waste_kg": config.MAX_PREDICTED_WASTE_KG,
+        "data_source": config.DATA_SOURCE_SIMULATED,
+    }
+    with open(registry_path, "w", encoding="utf-8") as f:
+        json.dump(registry, f, indent=2)
 
     return {
-        "metrics_csv": metrics_path,
-        "predictions_csv": preds_path,
-        "mae_chart": chart_path,
-        "next_meal_json": next_meal_path,
+        "registry": registry,
+        "consumption_metrics": cons_metrics,
+        "waste_metrics": waste_metrics,
+        "test_predictions": test_preds_df,
+        "chart_path": chart_path,
     }
 
 
-def print_console_report(
-    metrics_df: pd.DataFrame,
-    best_model_name: str,
-    next_meal_result: dict[str, Any],
-) -> None:
-    """Print PRD-compliant console report with explicit simulated-data banner."""
-    print("=== SIMULATED DATA (not real canteen measurements) ===")
-    print(f"{'Model':<22} {'MAE (kg)':>10} {'RMSE (kg)':>11} {'vs Baseline':>13}")
-    for _, row in metrics_df.iterrows():
-        print(
-            f"{row['model']:<22} "
-            f"{row['mae_kg']:>10.2f} "
-            f"{row['rmse_kg']:>11.2f} "
-            f"{row['mae_improvement_vs_baseline_pct']:>12.2f}%"
+def load_trained_models(
+    models_dir: Path = config.MODELS_DIR,
+) -> tuple[Any, Any, dict[str, Any]]:
+    """Load serialized consumption and waste pipelines + registry without retraining."""
+    cons_path = models_dir / config.CONSUMPTION_MODEL_PATH.name
+    waste_path = models_dir / config.WASTE_MODEL_PATH.name
+    registry_path = models_dir / config.MODEL_REGISTRY_PATH.name
+
+    if not cons_path.exists() or not waste_path.exists() or not registry_path.exists():
+        raise FileNotFoundError(
+            "Serialized models not found. Run `python ml/train_predict.py` first."
         )
 
-    nm = next_meal_result["next_meal"]
-    print(f"\nBest model: {best_model_name}")
-    print(
-        f"Next meal: {nm['weekday']} {nm['meal']} ({nm['date']}), "
-        f"{nm['menu']}, {nm['students_expected']} students, "
-        f"{nm['planned_food_prepared_kg']:.1f} kg planned"
-    )
-    print(f"Predicted waste: {next_meal_result['predicted_waste_kg']:.1f} kg")
-    print(
-        f"Estimated consumption: {next_meal_result['estimated_consumption_kg']:.1f} kg"
-    )
-    print(
-        f"Recommended preparation: {next_meal_result['recommended_preparation_kg']:.1f} kg "
-        f"(consumption + {next_meal_result['safety_margin_pct']:.0f}% margin)"
-    )
+    cons_model = joblib.load(cons_path)
+    waste_model = joblib.load(waste_path)
+    with open(registry_path, encoding="utf-8") as f:
+        registry = json.load(f)
+    return cons_model, waste_model, registry
 
 
-def run_pipeline(
-    csv_path: Path = config.SIMULATED_DATASET_PATH,
-    results_dir: Path = config.RESULTS_DIR,
-    seed: int = config.RANDOM_SEED,
-    next_meal_overrides: dict[str, Any] | None = None,
+def check_attendance_ood(number_of_people: int) -> tuple[bool, str | None]:
+    """Flag unrealistic or out-of-distribution attendance inputs."""
+    if number_of_people < config.OOD_MIN_ATTENDANCE:
+        return True, f"Attendance ({number_of_people}) must be at least {config.OOD_MIN_ATTENDANCE}."
+    if number_of_people > config.OOD_MAX_ATTENDANCE:
+        return True, (
+            f"Attendance ({number_of_people}) exceeds the supported prototype range "
+            f"({config.OOD_MIN_ATTENDANCE}–{config.OOD_MAX_ATTENDANCE} people). "
+            "Prediction may be unreliable."
+        )
+    return False, None
+
+
+def predict_waste_for_prepared(
+    waste_model: Any,
+    history_df: pd.DataFrame | None,
+    selected_date: str,
+    meal_type: str,
+    menu_type: str,
+    number_of_people: int,
+    proposed_prepared_kg: float,
+) -> float:
+    """Predict bounded waste (kg) for a given planned/actual preparation quantity."""
+    feat = build_inference_feature_row(
+        history_df=history_df,
+        selected_date=selected_date,
+        meal_type=meal_type,
+        menu_type=menu_type,
+        number_of_people=number_of_people,
+        proposed_prepared_kg=proposed_prepared_kg,
+    )
+    raw = float(waste_model.predict(feat[list(WASTE_FEATURES)])[0])
+    return round(float(bound_waste_prediction(raw, proposed_prepared_kg)), 3)
+
+
+def recommend_preparation(
+    selected_date: str,
+    meal_type: str,
+    menu_type: str,
+    number_of_people: int,
+    safety_buffer_pct: float = config.DEFAULT_SAFETY_BUFFER_PCT,
+    history_df: pd.DataFrame | None = None,
+    cons_model: Any | None = None,
+    waste_model: Any | None = None,
+    registry: dict[str, Any] | None = None,
+    feedback_cons_per_person_override: float | None = None,
 ) -> dict[str, Any]:
-    """Run the full end-to-end ML pipeline and return structured results."""
-    df = load_dataset(csv_path)
-    featured_df = build_lag_features(df)
-    warmup_df, train_df, test_df = split_dataset(featured_df)
+    """Generate a meal preparation recommendation using serialized Model A & Model B."""
+    if cons_model is None or waste_model is None or registry is None:
+        cons_model, waste_model, registry = load_trained_models()
 
-    metrics_df, predictions_df, fitted_models, best_model_name = train_and_evaluate(
-        train_df, test_df, seed=seed
+    if history_df is None and config.SIMULATED_DATASET_PATH.exists():
+        history_df = load_dataset(config.SIMULATED_DATASET_PATH)
+
+    is_ood, ood_warning = check_attendance_ood(number_of_people)
+
+    feat_cons = build_inference_feature_row(
+        history_df=history_df,
+        selected_date=selected_date,
+        meal_type=meal_type,
+        menu_type=menu_type,
+        number_of_people=number_of_people,
+        proposed_prepared_kg=0.0,
     )
+    raw_cons = float(cons_model.predict(feat_cons[list(CONSUMPTION_FEATURES)])[0])
+    predicted_consumption_kg = max(0.05, raw_cons)
 
-    overrides = next_meal_overrides if next_meal_overrides is not None else NEXT_MEAL_CONFIG
-    next_meal_result = predict_next_meal(
-        history_df=df,
-        fitted_models=fitted_models,
-        best_model_name=best_model_name,
-        weekday=overrides.get("weekday"),
-        meal=overrides.get("meal"),
-        menu=overrides.get("menu"),
-        students_expected=overrides.get("students_expected"),
-        planned_food_prepared_kg=overrides.get("planned_food_prepared_kg"),
+    # Apply smoothed immediate real-world feedback adjustment if provided
+    if feedback_cons_per_person_override is not None and feedback_cons_per_person_override > 0:
+        alpha = config.FEEDBACK_SMOOTHING_ALPHA
+        model_cpp = predicted_consumption_kg / max(1, number_of_people)
+        blended_cpp = (1.0 - alpha) * model_cpp + alpha * feedback_cons_per_person_override
+        predicted_consumption_kg = max(0.05, blended_cpp * number_of_people)
+
+    predicted_consumption_kg = round(predicted_consumption_kg, 3)
+    recommended_food_kg = round(predicted_consumption_kg * (1.0 + safety_buffer_pct), 3)
+    recommended_per_person_kg = round(recommended_food_kg / max(1, number_of_people), 3)
+
+    expected_waste_kg = predict_waste_for_prepared(
+        waste_model=waste_model,
+        history_df=history_df,
+        selected_date=selected_date,
+        meal_type=meal_type,
+        menu_type=menu_type,
+        number_of_people=number_of_people,
+        proposed_prepared_kg=recommended_food_kg,
     )
-
-    output_paths = save_outputs(
-        metrics_df=metrics_df,
-        predictions_df=predictions_df,
-        next_meal_result=next_meal_result,
-        results_dir=results_dir,
+    expected_waste_pct = (
+        round((expected_waste_kg / recommended_food_kg) * 100.0, 2)
+        if recommended_food_kg > 0
+        else 0.0
     )
 
     return {
-        "warmup_rows": len(warmup_df),
-        "train_rows": len(train_df),
-        "test_rows": len(test_df),
-        "metrics": metrics_df,
-        "test_predictions": predictions_df,
-        "best_model": best_model_name,
-        "next_meal_prediction": next_meal_result,
-        "output_paths": output_paths,
+        "selected_date": str(selected_date),
+        "meal_type": meal_type,
+        "menu_type": menu_type,
+        "number_of_people": int(number_of_people),
+        "safety_buffer_pct": round(safety_buffer_pct * 100.0, 1),
+        "predicted_consumption_kg": predicted_consumption_kg,
+        "recommended_food_kg": recommended_food_kg,
+        "recommended_per_person_kg": recommended_per_person_kg,
+        "expected_waste_kg": expected_waste_kg,
+        "expected_waste_pct": expected_waste_pct,
+        "model_version": str(registry["model_version"]),
+        "consumption_model_name": str(registry["consumption_model"]["best_name"]),
+        "waste_model_name": str(registry["waste_model"]["best_name"]),
+        "is_ood_attendance": is_ood,
+        "ood_warning": ood_warning,
+        "feedback_applied": feedback_cons_per_person_override is not None,
     }
 
 
 def main() -> None:
-    """CLI entry point for the ML training and prediction pipeline."""
-    result = run_pipeline()
-    print_console_report(
-        metrics_df=result["metrics"],
-        best_model_name=result["best_model"],
-        next_meal_result=result["next_meal_prediction"],
+    """CLI entry point: train Model A & Model B, evaluate, save artifacts, and demo inference."""
+    out = train_and_save_all()
+    reg = out["registry"]
+    print("=== SIMULATED DATA (small-scale prototype evaluation) ===")
+    print(f"Split counts: {reg['split_counts']}")
+    print("\n--- Model A: Food Consumption Prediction (kg) ---")
+    print(out["consumption_metrics"][["model", "val_mae_kg", "test_mae_kg", "test_rmse_kg", "test_r2"]].to_string(index=False))
+    print(f"Selected Consumption Model: {reg['consumption_model']['best_name']}")
+
+    print("\n--- Model B: Food Waste Prediction (kg, bounded <= 2.5 kg) ---")
+    print(out["waste_metrics"][["model", "val_mae_kg", "test_mae_kg", "test_rmse_kg", "test_r2", "test_bound_violation_pct"]].to_string(index=False))
+    print(f"Selected Waste Model: {reg['waste_model']['best_name']}")
+
+    rec = recommend_preparation(
+        selected_date="2026-11-01",
+        meal_type="lunch",
+        menu_type="Veg Biryani",
+        number_of_people=10,
     )
-    print("\nSaved artifacts:")
-    for key, path in result["output_paths"].items():
-        print(f"  - {key}: {path}")
+    with open(config.NEXT_MEAL_JSON_PATH, "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=2)
+    print("\nSample Recommendation (2026-11-01 lunch, Veg Biryani, 10 people):")
+    print(json.dumps(rec, indent=2))
 
 
 if __name__ == "__main__":

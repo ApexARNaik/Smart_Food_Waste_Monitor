@@ -1,0 +1,7 @@
+model,val_mae_kg,val_rmse_kg,val_r2,test_mae_kg,test_rmse_kg,test_r2,val_bound_violations,val_bound_violation_pct,test_bound_violations,test_bound_violation_pct,data_source
+Historical mean baseline,0.7354,0.8541,0.0304,0.6422,0.744,-0.0016,0,0.0,0,0.0,simulated
+Consumption-per-person baseline,0.2263,0.3297,0.8555,0.2398,0.3387,0.7925,3,7.14,2,4.76,simulated
+Linear Regression,0.1672,0.2165,0.9377,0.2008,0.293,0.8447,7,16.67,7,16.67,simulated
+Ridge Regression,0.1807,0.2294,0.93,0.2083,0.2846,0.8535,6,14.29,5,11.9,simulated
+Random Forest Regressor,0.3383,0.4182,0.7676,0.309,0.3598,0.7658,0,0.0,0,0.0,simulated
+Gradient Boosting Regressor,0.2419,0.3591,0.8286,0.3051,0.3917,0.7224,0,0.0,0,0.0,simulated

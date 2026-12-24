@@ -1,19 +1,18 @@
 {
-  "data_source": "simulated",
-  "banner": "SIMULATED DATA (not real canteen measurements)",
-  "advisory_note": "Advisory recommendation based on simulated data. Model selection uses test-set MAE/RMSE due to small training size (129 rows).",
-  "best_model": "Linear Regression",
-  "next_meal": {
-    "date": "2026-11-06",
-    "weekday": "Friday",
-    "meal": "breakfast",
-    "menu": "Masala Dosa",
-    "students_expected": 167,
-    "planned_food_prepared_kg": 55.17,
-    "data_source": "simulated"
-  },
-  "predicted_waste_kg": 12.51,
-  "estimated_consumption_kg": 42.66,
-  "recommended_preparation_kg": 44.79,
-  "safety_margin_pct": 5.0
+  "selected_date": "2026-11-01",
+  "meal_type": "lunch",
+  "menu_type": "Veg Biryani",
+  "number_of_people": 10,
+  "safety_buffer_pct": 5.0,
+  "predicted_consumption_kg": 4.174,
+  "recommended_food_kg": 4.383,
+  "recommended_per_person_kg": 0.438,
+  "expected_waste_kg": 0.224,
+  "expected_waste_pct": 5.11,
+  "model_version": "v1.0-bootstrap",
+  "consumption_model_name": "Gradient Boosting Regressor",
+  "waste_model_name": "Linear Regression",
+  "is_ood_attendance": false,
+  "ood_warning": null,
+  "feedback_applied": false
 }

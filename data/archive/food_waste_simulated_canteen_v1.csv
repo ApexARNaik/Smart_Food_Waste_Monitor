@@ -1,0 +1,181 @@
+date,weekday,meal,menu,students_served,food_prepared_kg,food_wasted_kg,data_source
+2026-09-07,Monday,breakfast,Idli Sambar,188,52.92,2.13,simulated
+2026-09-07,Monday,lunch,Rajma Chawal,344,164.03,5.63,simulated
+2026-09-07,Monday,dinner,Paneer Butter Masala & Roti,255,119.84,12.21,simulated
+2026-09-08,Tuesday,breakfast,Poha,172,50.26,9.49,simulated
+2026-09-08,Tuesday,lunch,Dal Tadka & Roti,333,171.67,39.6,simulated
+2026-09-08,Tuesday,dinner,Dal Makhani & Rice,247,120.91,21.43,simulated
+2026-09-09,Wednesday,breakfast,Aloo Paratha,187,50.95,3.08,simulated
+2026-09-09,Wednesday,lunch,Kadi Pakora,304,161.5,51.92,simulated
+2026-09-09,Wednesday,dinner,Aloo Gobi & Roti,274,121.55,30.16,simulated
+2026-09-10,Thursday,breakfast,Upma,177,53.1,16.14,simulated
+2026-09-10,Thursday,lunch,Kadi Pakora,295,168.74,61.77,simulated
+2026-09-10,Thursday,dinner,Khichdi & Curd,258,118.61,31.34,simulated
+2026-09-11,Friday,breakfast,Masala Dosa,179,51.23,3.65,simulated
+2026-09-11,Friday,lunch,Chole Bhature,323,163.87,9.35,simulated
+2026-09-11,Friday,dinner,Egg Curry & Rice,256,115.53,14.92,simulated
+2026-09-12,Saturday,breakfast,Bread Omelette,139,40.87,10.32,simulated
+2026-09-12,Saturday,lunch,Mixed Veg & Dal,252,129.85,30.66,simulated
+2026-09-12,Saturday,dinner,Chana Masala & Puri,215,94.33,6.95,simulated
+2026-09-13,Sunday,breakfast,Puri Bhaji,111,30.96,3.07,simulated
+2026-09-13,Sunday,lunch,Mixed Veg & Dal,188,95.42,25.55,simulated
+2026-09-13,Sunday,dinner,Veg Fried Rice & Manchurian,161,74.56,9.19,simulated
+2026-09-14,Monday,breakfast,Idli Sambar,179,52.51,6.28,simulated
+2026-09-14,Monday,lunch,Rajma Chawal,305,179.29,30.14,simulated
+2026-09-14,Monday,dinner,Paneer Butter Masala & Roti,271,118.12,9.0,simulated
+2026-09-15,Tuesday,breakfast,Aloo Paratha,184,49.78,3.52,simulated
+2026-09-15,Tuesday,lunch,Rajma Chawal,302,166.18,18.98,simulated
+2026-09-15,Tuesday,dinner,Dal Makhani & Rice,263,115.78,7.7,simulated
+2026-09-16,Wednesday,breakfast,Aloo Paratha,179,55.11,9.37,simulated
+2026-09-16,Wednesday,lunch,Veg Biryani,342,147.26,7.16,simulated
+2026-09-16,Wednesday,dinner,Aloo Gobi & Roti,261,125.51,38.44,simulated
+2026-09-17,Thursday,breakfast,Upma,170,48.33,13.46,simulated
+2026-09-17,Thursday,lunch,Kadi Pakora,332,157.16,37.38,simulated
+2026-09-17,Thursday,dinner,Khichdi & Curd,241,126.26,48.82,simulated
+2026-09-18,Friday,breakfast,Masala Dosa,175,52.06,4.68,simulated
+2026-09-18,Friday,lunch,Chole Bhature,342,164.87,8.38,simulated
+2026-09-18,Friday,dinner,Egg Curry & Rice,276,118.33,14.5,simulated
+2026-09-19,Saturday,breakfast,Bread Omelette,140,39.47,8.02,simulated
+2026-09-19,Saturday,lunch,Mixed Veg & Dal,266,125.62,23.63,simulated
+2026-09-19,Saturday,dinner,Chana Masala & Puri,219,97.76,8.07,simulated
+2026-09-20,Sunday,breakfast,Puri Bhaji,105,31.53,5.33,simulated
+2026-09-20,Sunday,lunch,Paneer Pulao,177,97.55,16.99,simulated
+2026-09-20,Sunday,dinner,Veg Fried Rice & Manchurian,156,71.35,5.39,simulated
+2026-09-21,Monday,breakfast,Idli Sambar,186,51.51,2.32,simulated
+2026-09-21,Monday,lunch,Rajma Chawal,315,162.59,14.44,simulated
+2026-09-21,Monday,dinner,Paneer Butter Masala & Roti,251,123.82,16.61,simulated
+2026-09-22,Tuesday,breakfast,Aloo Paratha,169,56.9,11.16,simulated
+2026-09-22,Tuesday,lunch,Dal Tadka & Roti,336,153.52,14.98,simulated
+2026-09-22,Tuesday,dinner,Dal Makhani & Rice,274,113.19,5.29,simulated
+2026-09-23,Wednesday,breakfast,Aloo Paratha,191,50.65,4.43,simulated
+2026-09-23,Wednesday,lunch,Veg Biryani,328,169.2,6.88,simulated
+2026-09-23,Wednesday,dinner,Aloo Gobi & Roti,270,129.66,35.47,simulated
+2026-09-24,Thursday,breakfast,Upma,170,47.43,12.09,simulated
+2026-09-24,Thursday,lunch,Kadi Pakora,303,171.12,57.5,simulated
+2026-09-24,Thursday,dinner,Khichdi & Curd,242,109.01,30.77,simulated
+2026-09-25,Friday,breakfast,Masala Dosa,177,50.39,3.22,simulated
+2026-09-25,Friday,lunch,Chole Bhature,297,191.14,44.95,simulated
+2026-09-25,Friday,dinner,Khichdi & Curd,257,122.72,40.03,simulated
+2026-09-26,Saturday,breakfast,Puri Bhaji,154,40.8,3.37,simulated
+2026-09-26,Saturday,lunch,Mixed Veg & Dal,267,136.45,32.51,simulated
+2026-09-26,Saturday,dinner,Chana Masala & Puri,208,92.98,7.43,simulated
+2026-09-27,Sunday,breakfast,Idli Sambar,104,28.6,2.81,simulated
+2026-09-27,Sunday,lunch,Paneer Pulao,188,90.69,4.03,simulated
+2026-09-27,Sunday,dinner,Veg Fried Rice & Manchurian,151,73.01,11.08,simulated
+2026-09-28,Monday,breakfast,Idli Sambar,181,54.18,6.97,simulated
+2026-09-28,Monday,lunch,Rajma Chawal,327,167.85,10.48,simulated
+2026-09-28,Monday,dinner,Dal Makhani & Rice,275,118.06,11.02,simulated
+2026-09-29,Tuesday,breakfast,Aloo Paratha,193,46.88,4.9,simulated
+2026-09-29,Tuesday,lunch,Dal Tadka & Roti,334,168.59,31.16,simulated
+2026-09-29,Tuesday,dinner,Dal Makhani & Rice,243,123.57,27.51,simulated
+2026-09-30,Wednesday,breakfast,Aloo Paratha,179,55.03,9.5,simulated
+2026-09-30,Wednesday,lunch,Veg Biryani,325,172.75,12.77,simulated
+2026-09-30,Wednesday,dinner,Aloo Gobi & Roti,267,122.07,32.83,simulated
+2026-10-01,Thursday,breakfast,Upma,191,49.27,9.39,simulated
+2026-10-01,Thursday,lunch,Veg Biryani,302,151.82,8.61,simulated
+2026-10-01,Thursday,dinner,Khichdi & Curd,262,112.0,26.09,simulated
+2026-10-02,Friday,breakfast,Masala Dosa,194,52.17,3.68,simulated
+2026-10-02,Friday,lunch,Mixed Veg & Dal,327,161.09,37.6,simulated
+2026-10-02,Friday,dinner,Egg Curry & Rice,258,113.78,13.57,simulated
+2026-10-03,Saturday,breakfast,Bread Omelette,139,44.64,10.55,simulated
+2026-10-03,Saturday,lunch,Mixed Veg & Dal,272,140.08,34.0,simulated
+2026-10-03,Saturday,dinner,Chana Masala & Puri,194,97.2,16.73,simulated
+2026-10-04,Sunday,breakfast,Puri Bhaji,113,29.55,2.12,simulated
+2026-10-04,Sunday,lunch,Rajma Chawal,177,93.51,5.69,simulated
+2026-10-04,Sunday,dinner,Veg Fried Rice & Manchurian,145,68.87,10.64,simulated
+2026-10-05,Monday,breakfast,Poha,190,50.84,4.04,simulated
+2026-10-05,Monday,lunch,Rajma Chawal,333,164.97,5.44,simulated
+2026-10-05,Monday,dinner,Paneer Butter Masala & Roti,247,129.55,24.99,simulated
+2026-10-06,Tuesday,breakfast,Poha,167,56.28,15.76,simulated
+2026-10-06,Tuesday,lunch,Veg Biryani,303,167.3,20.17,simulated
+2026-10-06,Tuesday,dinner,Dal Makhani & Rice,266,112.99,9.65,simulated
+2026-10-07,Wednesday,breakfast,Aloo Paratha,182,50.95,4.97,simulated
+2026-10-07,Wednesday,lunch,Veg Biryani,320,178.03,20.1,simulated
+2026-10-07,Wednesday,dinner,Aloo Gobi & Roti,251,119.7,35.06,simulated
+2026-10-08,Thursday,breakfast,Upma,177,52.29,14.81,simulated
+2026-10-08,Thursday,lunch,Kadi Pakora,296,165.37,55.12,simulated
+2026-10-08,Thursday,dinner,Khichdi & Curd,263,119.49,34.31,simulated
+2026-10-09,Friday,breakfast,Masala Dosa,188,53.86,5.98,simulated
+2026-10-09,Friday,lunch,Chole Bhature,321,169.69,16.31,simulated
+2026-10-09,Friday,dinner,Egg Curry & Rice,261,120.21,21.73,simulated
+2026-10-10,Saturday,breakfast,Masala Dosa,152,39.62,1.12,simulated
+2026-10-10,Saturday,lunch,Mixed Veg & Dal,248,139.34,44.94,simulated
+2026-10-10,Saturday,dinner,Chana Masala & Puri,204,87.31,0.73,simulated
+2026-10-11,Sunday,breakfast,Puri Bhaji,116,32.91,4.31,simulated
+2026-10-11,Sunday,lunch,Paneer Pulao,198,91.87,2.69,simulated
+2026-10-11,Sunday,dinner,Veg Fried Rice & Manchurian,157,65.32,6.68,simulated
+2026-10-12,Monday,breakfast,Idli Sambar,182,56.81,8.82,simulated
+2026-10-12,Monday,lunch,Dal Tadka & Roti,314,173.66,46.0,simulated
+2026-10-12,Monday,dinner,Paneer Butter Masala & Roti,247,115.16,7.44,simulated
+2026-10-13,Tuesday,breakfast,Poha,180,44.56,0.3,simulated
+2026-10-13,Tuesday,lunch,Dal Tadka & Roti,338,155.96,20.54,simulated
+2026-10-13,Tuesday,dinner,Dal Makhani & Rice,242,124.95,28.3,simulated
+2026-10-14,Wednesday,breakfast,Aloo Paratha,179,55.52,7.42,simulated
+2026-10-14,Wednesday,lunch,Veg Biryani,324,159.42,8.83,simulated
+2026-10-14,Wednesday,dinner,Aloo Gobi & Roti,244,116.62,33.66,simulated
+2026-10-15,Thursday,breakfast,Upma,175,50.64,15.22,simulated
+2026-10-15,Thursday,lunch,Kadi Pakora,310,152.87,37.3,simulated
+2026-10-15,Thursday,dinner,Khichdi & Curd,266,125.83,38.26,simulated
+2026-10-16,Friday,breakfast,Masala Dosa,192,52.17,3.89,simulated
+2026-10-16,Friday,lunch,Chole Bhature,300,160.25,14.18,simulated
+2026-10-16,Friday,dinner,Egg Curry & Rice,280,120.96,13.14,simulated
+2026-10-17,Saturday,breakfast,Bread Omelette,133,43.02,13.5,simulated
+2026-10-17,Saturday,lunch,Mixed Veg & Dal,276,126.12,17.27,simulated
+2026-10-17,Saturday,dinner,Chana Masala & Puri,218,95.99,2.61,simulated
+2026-10-18,Sunday,breakfast,Idli Sambar,100,33.59,7.95,simulated
+2026-10-18,Sunday,lunch,Paneer Pulao,203,104.66,10.41,simulated
+2026-10-18,Sunday,dinner,Veg Fried Rice & Manchurian,159,72.29,6.34,simulated
+2026-10-19,Monday,breakfast,Idli Sambar,166,51.68,7.7,simulated
+2026-10-19,Monday,lunch,Rajma Chawal,338,174.92,10.46,simulated
+2026-10-19,Monday,dinner,Paneer Butter Masala & Roti,256,112.97,5.14,simulated
+2026-10-20,Tuesday,breakfast,Poha,175,52.84,11.31,simulated
+2026-10-20,Tuesday,lunch,Rajma Chawal,315,165.83,14.6,simulated
+2026-10-20,Tuesday,dinner,Aloo Gobi & Roti,260,116.89,26.96,simulated
+2026-10-21,Wednesday,breakfast,Aloo Paratha,166,51.74,6.44,simulated
+2026-10-21,Wednesday,lunch,Veg Biryani,344,163.13,7.64,simulated
+2026-10-21,Wednesday,dinner,Aloo Gobi & Roti,249,113.86,27.05,simulated
+2026-10-22,Thursday,breakfast,Upma,183,49.23,11.38,simulated
+2026-10-22,Thursday,lunch,Kadi Pakora,302,162.28,52.2,simulated
+2026-10-22,Thursday,dinner,Khichdi & Curd,272,124.65,37.13,simulated
+2026-10-23,Friday,breakfast,Masala Dosa,189,54.48,2.93,simulated
+2026-10-23,Friday,lunch,Chole Bhature,300,153.27,8.52,simulated
+2026-10-23,Friday,dinner,Egg Curry & Rice,241,125.61,28.16,simulated
+2026-10-24,Saturday,breakfast,Bread Omelette,134,38.01,7.08,simulated
+2026-10-24,Saturday,lunch,Mixed Veg & Dal,240,147.33,55.4,simulated
+2026-10-24,Saturday,dinner,Chana Masala & Puri,201,102.23,17.8,simulated
+2026-10-25,Sunday,breakfast,Bread Omelette,114,27.7,2.35,simulated
+2026-10-25,Sunday,lunch,Paneer Pulao,201,104.75,11.28,simulated
+2026-10-25,Sunday,dinner,Veg Fried Rice & Manchurian,155,76.35,11.97,simulated
+2026-10-26,Monday,breakfast,Idli Sambar,167,48.37,3.65,simulated
+2026-10-26,Monday,lunch,Rajma Chawal,301,175.74,30.05,simulated
+2026-10-26,Monday,dinner,Paneer Butter Masala & Roti,244,121.3,15.91,simulated
+2026-10-27,Tuesday,breakfast,Aloo Paratha,190,51.72,3.55,simulated
+2026-10-27,Tuesday,lunch,Dal Tadka & Roti,334,163.07,30.19,simulated
+2026-10-27,Tuesday,dinner,Dal Makhani & Rice,264,123.68,21.51,simulated
+2026-10-28,Wednesday,breakfast,Aloo Paratha,189,49.51,3.24,simulated
+2026-10-28,Wednesday,lunch,Kadi Pakora,298,178.47,66.47,simulated
+2026-10-28,Wednesday,dinner,Aloo Gobi & Roti,269,119.21,29.88,simulated
+2026-10-29,Thursday,breakfast,Aloo Paratha,169,50.89,4.89,simulated
+2026-10-29,Thursday,lunch,Chole Bhature,345,164.71,10.59,simulated
+2026-10-29,Thursday,dinner,Khichdi & Curd,277,124.36,33.59,simulated
+2026-10-30,Friday,breakfast,Masala Dosa,167,55.17,8.99,simulated
+2026-10-30,Friday,lunch,Chole Bhature,295,160.18,18.76,simulated
+2026-10-30,Friday,dinner,Egg Curry & Rice,265,112.01,11.03,simulated
+2026-10-31,Saturday,breakfast,Bread Omelette,146,37.09,3.93,simulated
+2026-10-31,Saturday,lunch,Mixed Veg & Dal,236,125.14,33.51,simulated
+2026-10-31,Saturday,dinner,Chana Masala & Puri,221,93.14,2.59,simulated
+2026-11-01,Sunday,breakfast,Puri Bhaji,102,31.63,5.05,simulated
+2026-11-01,Sunday,lunch,Paneer Pulao,204,103.65,10.02,simulated
+2026-11-01,Sunday,dinner,Veg Fried Rice & Manchurian,163,68.89,5.02,simulated
+2026-11-02,Monday,breakfast,Puri Bhaji,189,50.07,3.62,simulated
+2026-11-02,Monday,lunch,Rajma Chawal,345,163.96,13.05,simulated
+2026-11-02,Monday,dinner,Paneer Butter Masala & Roti,252,115.11,6.55,simulated
+2026-11-03,Tuesday,breakfast,Poha,193,56.11,9.61,simulated
+2026-11-03,Tuesday,lunch,Dal Tadka & Roti,301,175.05,52.62,simulated
+2026-11-03,Tuesday,dinner,Paneer Butter Masala & Roti,249,121.75,14.16,simulated
+2026-11-04,Wednesday,breakfast,Aloo Paratha,171,53.38,7.14,simulated
+2026-11-04,Wednesday,lunch,Veg Biryani,319,154.51,7.02,simulated
+2026-11-04,Wednesday,dinner,Aloo Gobi & Roti,250,123.36,40.29,simulated
+2026-11-05,Thursday,breakfast,Upma,194,46.88,5.97,simulated
+2026-11-05,Thursday,lunch,Kadi Pakora,310,165.14,53.18,simulated
+2026-11-05,Thursday,dinner,Khichdi & Curd,262,127.57,40.61,simulated

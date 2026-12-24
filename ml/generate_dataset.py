@@ -1,7 +1,8 @@
-"""Simulated canteen food waste dataset generator and validator.
+"""Small-scale simulated meal dataset generator and validator.
 
-Generates 60 consecutive days x 3 meals (180 rows) of simulated canteen data
-following Section 8.2 of Smart_Food_Waste_Monitor_PRD.md.
+Generates 90 consecutive days x 3 meals (270 records) tailored to the physical
+prototype scale (synthetic waste strictly bounded in [0, 2.5] kg) with
+internally consistent attendance, preparation, consumption, and waste.
 """
 
 from __future__ import annotations
@@ -15,20 +16,18 @@ import pandas as pd
 
 try:
     from ml import config
-except ImportError:  # pragma: no cover - fallback when run directly as a script
+except ImportError:  # pragma: no cover - fallback when run directly
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from ml import config
 
 
-def _select_menu(day_index: int, meal: str, rng: np.random.Generator) -> dict[str, float | str]:
-    """Select a menu on a weekly rotating cycle with occasional variation."""
-    menu_options = config.MENUS_BY_MEAL[meal]
-    base_idx = day_index % len(menu_options)
-    # 15% chance of swapping to an adjacent menu item for realistic variety
+def _select_menu(day_index: int, meal_type: str, rng: np.random.Generator) -> dict[str, float | str]:
+    """Select a menu on a rotating cycle with occasional variation."""
+    options = config.MENUS_BY_MEAL[meal_type]
+    idx = day_index % len(options)
     if rng.random() < 0.15:
-        offset = int(rng.choice([-1, 1]))
-        base_idx = (base_idx + offset) % len(menu_options)
-    return menu_options[base_idx]
+        idx = (idx + int(rng.choice([-1, 1]))) % len(options)
+    return options[idx]
 
 
 def generate_simulated_dataset(
@@ -36,136 +35,142 @@ def generate_simulated_dataset(
     num_days: int = config.NUM_DAYS,
     start_date: str = config.START_DATE,
 ) -> pd.DataFrame:
-    """Generate a reproducible simulated canteen food waste dataset."""
+    """Generate a reproducible, physically consistent small-scale meal dataset."""
     rng = np.random.default_rng(seed)
     start_dt = date.fromisoformat(start_date)
 
     rows: list[dict[str, object]] = []
-    # Track slot-level history (indexed by (weekday, meal)) for weekly persistence
-    last_week_attendance: dict[tuple[str, str], int] = {}
+    last_week_people: dict[tuple[str, str], int] = {}
     last_week_waste_residual: dict[tuple[str, str], float] = {}
 
     for day_idx in range(num_days):
         current_dt = start_dt + timedelta(days=day_idx)
-        weekday_name = current_dt.strftime("%A")
-        weekday_mult = config.WEEKDAY_ATTENDANCE_MULTIPLIER[weekday_name]
+        day_name = current_dt.strftime("%A")
+        weekday_mult = config.WEEKDAY_ATTENDANCE_MULTIPLIER[day_name]
 
-        for meal in config.MEALS:
-            base_att = config.BASE_ATTENDANCE[meal] * weekday_mult
-            att_noise = rng.uniform(-config.ATTENDANCE_NOISE_PCT, config.ATTENDANCE_NOISE_PCT)
-            students_served = max(1, int(round(base_att * (1.0 + att_noise))))
+        for meal_type in config.MEALS:
+            att_low, att_high = config.ATTENDANCE_RANGE[meal_type]
+            base_people = rng.integers(att_low, att_high + 1)
+            number_of_people = max(1, int(round(base_people * weekday_mult)))
 
-            menu_entry = _select_menu(day_idx, meal, rng)
-            menu_name = str(menu_entry["name"])
+            menu_entry = _select_menu(day_idx, meal_type, rng)
+            menu_type = str(menu_entry["name"])
             popularity = float(menu_entry["popularity"])
-            portion_kg = config.PORTION_SIZE_KG[meal]
+            portion_kg = config.PORTION_SIZE_KG[meal_type]
 
-            slot_key = (weekday_name, meal)
-            # First week has no prior week slot; use documented baseline expected attendance
-            if slot_key in last_week_attendance:
-                estimated_attendance = last_week_attendance[slot_key]
-            else:
-                estimated_attendance = int(round(base_att))
-
-            prep_noise = float(np.clip(rng.normal(0.0, config.PREPARED_NOISE_STD), -0.08, 0.08))
-            raw_prepared_kg = (
-                estimated_attendance
-                * portion_kg
-                * config.OVERPRODUCTION_FACTOR
-                * (1.0 + prep_noise)
-            )
-            food_prepared_kg = max(round(raw_prepared_kg, 2), 1.0)
-
-            # Demand/consumed food depends on actual attendance, portion, and menu popularity
-            nominal_consumed_kg = students_served * portion_kg * popularity
-            plate_waste_pct = rng.uniform(config.PLATE_WASTE_MIN_PCT, config.PLATE_WASTE_MAX_PCT)
-            plate_waste_kg = nominal_consumed_kg * plate_waste_pct
-
-            prev_residual = last_week_waste_residual.get(slot_key, 0.0)
-            random_waste_noise = float(rng.normal(0.0, config.WASTE_NOISE_STD_KG))
-            # Weekly persistence combines prior slot residual with current random variation
-            current_residual = (
-                config.WEEKLY_PERSISTENCE_WEIGHT * prev_residual + random_waste_noise
+            slot_key = (day_name, meal_type)
+            est_people = last_week_people.get(
+                slot_key,
+                max(1, int(round(((att_low + att_high) / 2.0) * weekday_mult))),
             )
 
-            unserved_surplus_kg = max(0.0, food_prepared_kg - nominal_consumed_kg)
-            raw_wasted_kg = unserved_surplus_kg + plate_waste_kg + current_residual
+            # Actual consumption driven by attendance, portion size, menu preference, and appetite noise
+            appetite_noise = float(np.clip(rng.normal(1.0, 0.06), 0.85, 1.15))
+            raw_consumed = number_of_people * portion_kg * popularity * appetite_noise
+            food_consumed_kg = round(max(0.15, raw_consumed), 3)
 
-            # Enforce physical validity: >= MIN_WASTE_KG and <= food_prepared_kg
-            food_wasted_kg = max(config.MIN_WASTE_KG, raw_wasted_kg)
-            food_wasted_kg = min(food_wasted_kg, food_prepared_kg)
-            food_wasted_kg = round(food_wasted_kg, 2)
+            # Staff plan preparation from prior-week slot attendance + ~14% buffer + prep noise
+            prep_noise = float(np.clip(rng.normal(1.0, 0.05), 0.88, 1.12))
+            planned_raw = est_people * portion_kg * 1.14 * prep_noise
 
-            # Update weekly slot history for next week
-            last_week_attendance[slot_key] = students_served
-            last_week_waste_residual[slot_key] = current_residual
+            # Unserved surplus + plate waste (4% to 9% of consumed) + weekly persistence residual
+            unserved = max(0.0, planned_raw - food_consumed_kg)
+            plate_waste = food_consumed_kg * float(rng.uniform(0.04, 0.09))
+            prev_res = last_week_waste_residual.get(slot_key, 0.0)
+            current_res = 0.35 * prev_res + float(rng.normal(0.0, 0.08))
 
+            raw_waste = unserved + plate_waste + current_res
+            food_wasted_kg = round(
+                float(np.clip(raw_waste, 0.03, config.MAX_PREDICTED_WASTE_KG)),
+                3,
+            )
+
+            # Enforce exact conservation: food_prepared_kg = food_consumed_kg + food_wasted_kg
+            food_prepared_kg = round(food_consumed_kg + food_wasted_kg, 3)
+            waste_percentage = (
+                round((food_wasted_kg / food_prepared_kg) * 100.0, 2)
+                if food_prepared_kg > 0
+                else 0.0
+            )
+
+            last_week_people[slot_key] = number_of_people
+            last_week_waste_residual[slot_key] = current_res
+
+            session_id = f"SIM-{current_dt.strftime('%Y%m%d')}-{meal_type[:3].upper()}"
             rows.append(
                 {
+                    "session_id": session_id,
                     "date": current_dt.isoformat(),
-                    "weekday": weekday_name,
-                    "meal": meal,
-                    "menu": menu_name,
-                    "students_served": students_served,
+                    "day_of_week": day_name,
+                    "meal_type": meal_type,
+                    "menu_type": menu_type,
+                    "number_of_people": number_of_people,
                     "food_prepared_kg": food_prepared_kg,
+                    "food_consumed_kg": food_consumed_kg,
                     "food_wasted_kg": food_wasted_kg,
-                    "data_source": config.DATA_SOURCE_LABEL,
+                    "waste_percentage": waste_percentage,
+                    "data_source": config.DATA_SOURCE_SIMULATED,
                 }
             )
 
-    df = pd.DataFrame(rows, columns=list(config.REQUIRED_COLUMNS))
+    df = pd.DataFrame(rows, columns=list(config.DATASET_COLUMNS))
     validate_dataset(df, expected_days=num_days)
     return df
 
 
-def validate_dataset(df: pd.DataFrame, expected_days: int = config.NUM_DAYS) -> None:
-    """Validate schema, row count, chronological order, physical bounds, and labels."""
-    expected_rows = expected_days * len(config.MEALS)
-
-    if list(df.columns) != list(config.REQUIRED_COLUMNS):
+def validate_dataset(df: pd.DataFrame, expected_days: int | None = config.NUM_DAYS) -> None:
+    """Validate schema, chronological ordering, physical bounds, and simulated labels."""
+    if list(df.columns) != list(config.DATASET_COLUMNS):
         raise ValueError(
-            f"Column mismatch. Expected {list(config.REQUIRED_COLUMNS)}, got {list(df.columns)}."
+            f"Column mismatch. Expected {list(config.DATASET_COLUMNS)}, got {list(df.columns)}."
         )
 
-    if len(df) != expected_rows:
-        raise ValueError(f"Row count mismatch. Expected {expected_rows}, got {len(df)}.")
+    if expected_days is not None:
+        expected_rows = expected_days * config.MEALS_PER_DAY
+        if len(df) != expected_rows:
+            raise ValueError(f"Row count mismatch. Expected {expected_rows}, got {len(df)}.")
 
     if df.isna().any().any():
-        raise ValueError("Dataset contains missing (NaN) values.")
+        raise ValueError("Dataset contains NaN values.")
 
-    if not (df["data_source"] == config.DATA_SOURCE_LABEL).all():
-        raise ValueError("All rows must have data_source == 'simulated'.")
+    if not (df["data_source"] == config.DATA_SOURCE_SIMULATED).all():
+        raise ValueError("All rows in simulated dataset must have data_source == 'simulated'.")
 
-    # Check chronological order: 3 meals per consecutive day in breakfast, lunch, dinner order
+    if not df["session_id"].is_unique:
+        raise ValueError("session_id values must be unique.")
+
+    # Chronological ordering check
     dates = pd.to_datetime(df["date"]).dt.date
     unique_dates = dates.unique()
-    if len(unique_dates) != expected_days:
-        raise ValueError(f"Expected {expected_days} unique dates, got {len(unique_dates)}.")
-
     for idx in range(1, len(unique_dates)):
         if (unique_dates[idx] - unique_dates[idx - 1]).days != 1:
             raise ValueError(
-                f"Dates are not consecutive between {unique_dates[idx - 1]} and {unique_dates[idx]}."
+                f"Dates not consecutive between {unique_dates[idx - 1]} and {unique_dates[idx]}."
             )
 
-    expected_meal_cycle = list(config.MEALS) * expected_days
-    if df["meal"].tolist() != expected_meal_cycle:
-        raise ValueError("Meals are not ordered as breakfast, lunch, dinner for every day.")
-
-    # Verify weekday column matches parsed date
     expected_weekdays = pd.to_datetime(df["date"]).dt.day_name().tolist()
-    if df["weekday"].tolist() != expected_weekdays:
-        raise ValueError("Weekday names do not match the corresponding dates.")
+    if df["day_of_week"].tolist() != expected_weekdays:
+        raise ValueError("day_of_week values do not match dates.")
 
-    # Physical constraints
-    if (df["students_served"] <= 0).any():
-        raise ValueError("students_served must be strictly positive.")
-    if (df["food_prepared_kg"] <= 0).any():
-        raise ValueError("food_prepared_kg must be strictly positive.")
+    # Physical consistency constraints
+    if (df["number_of_people"] <= 0).any():
+        raise ValueError("number_of_people must be strictly positive.")
+    if (df["food_prepared_kg"] < 0).any():
+        raise ValueError("food_prepared_kg must be nonnegative.")
+    if (df["food_consumed_kg"] < 0).any():
+        raise ValueError("food_consumed_kg must be nonnegative.")
     if (df["food_wasted_kg"] < 0).any():
         raise ValueError("food_wasted_kg must be nonnegative.")
     if (df["food_wasted_kg"] > df["food_prepared_kg"]).any():
         raise ValueError("food_wasted_kg cannot exceed food_prepared_kg.")
+    if (df["food_wasted_kg"] > config.MAX_PREDICTED_WASTE_KG).any():
+        raise ValueError(
+            f"Simulated food_wasted_kg cannot exceed {config.MAX_PREDICTED_WASTE_KG} kg."
+        )
+
+    balance_err = (df["food_prepared_kg"] - (df["food_consumed_kg"] + df["food_wasted_kg"])).abs()
+    if (balance_err > 1e-3).any():
+        raise ValueError("food_prepared_kg must equal food_consumed_kg + food_wasted_kg.")
 
 
 def save_dataset(
@@ -178,35 +183,30 @@ def save_dataset(
     return output_path
 
 
-def print_dataset_summary(df: pd.DataFrame) -> None:
-    """Print summary statistics with explicit simulated-data labelling."""
-    waste_pct = (df["food_wasted_kg"] / df["food_prepared_kg"]) * 100.0
-    print("=== SIMULATED DATA (not real canteen measurements) ===")
-    print(f"Rows: {len(df)} ({df['date'].min()} to {df['date'].max()})")
-    print(
-        f"Attendance (students_served): mean={df['students_served'].mean():.1f}, "
-        f"min={df['students_served'].min()}, max={df['students_served'].max()}"
-    )
-    print(
-        f"Prepared (kg): mean={df['food_prepared_kg'].mean():.2f}, "
-        f"min={df['food_prepared_kg'].min():.2f}, max={df['food_prepared_kg'].max():.2f}"
-    )
-    print(
-        f"Wasted (kg):   mean={df['food_wasted_kg'].mean():.2f}, "
-        f"min={df['food_wasted_kg'].min():.2f}, max={df['food_wasted_kg'].max():.2f}"
-    )
-    print(
-        f"Waste (% of prepared): mean={waste_pct.mean():.2f}%, "
-        f"min={waste_pct.min():.2f}%, max={waste_pct.max():.2f}%"
-    )
-
-
 def main() -> None:
-    """Generate, validate, save, and summarize the simulated dataset."""
+    """Generate, validate, save, and summarize the small-scale simulated dataset."""
     df = generate_simulated_dataset()
     output_path = save_dataset(df)
-    print_dataset_summary(df)
-    print(f"Saved simulated dataset to: {output_path}")
+    print("=== SIMULATED DATA (small-scale prototype bootstrap) ===")
+    print(f"Rows: {len(df)} ({df['date'].min()} to {df['date'].max()})")
+    print(
+        f"Attendance: mean={df['number_of_people'].mean():.1f}, "
+        f"min={df['number_of_people'].min()}, max={df['number_of_people'].max()}"
+    )
+    print(
+        f"Prepared (kg): mean={df['food_prepared_kg'].mean():.3f}, "
+        f"min={df['food_prepared_kg'].min():.3f}, max={df['food_prepared_kg'].max():.3f}"
+    )
+    print(
+        f"Consumed (kg): mean={df['food_consumed_kg'].mean():.3f}, "
+        f"min={df['food_consumed_kg'].min():.3f}, max={df['food_consumed_kg'].max():.3f}"
+    )
+    print(
+        f"Wasted (kg):   mean={df['food_wasted_kg'].mean():.3f}, "
+        f"min={df['food_wasted_kg'].min():.3f}, max={df['food_wasted_kg'].max():.3f}"
+    )
+    print(f"Waste (%):     mean={df['waste_percentage'].mean():.2f}%")
+    print(f"Saved to: {output_path}")
 
 
 if __name__ == "__main__":

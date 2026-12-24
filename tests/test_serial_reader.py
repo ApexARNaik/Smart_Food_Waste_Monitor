@@ -222,3 +222,31 @@ def test_port_closed_when_connect_fails_after_open(monkeypatch) -> None:
 
     assert fake_ser.closed is True
     assert manager.get_snapshot()["connected"] is False
+
+
+def test_preserves_readings_above_2_5_kg_and_stability_indicator() -> None:
+    manager = SerialMonitorManager(
+        serial_factory=lambda port, baudrate, timeout=0.5: _FakeSerial(port, baudrate, timeout),
+        stale_timeout_s=5.0,
+    )
+    manager.connect("COM55", baudrate=115200)
+    time.sleep(0.15)
+
+    # Clear initial fake lines and feed 3 stable readings above 2.5 kg (3200 g = 3.2 kg)
+    manager.clear_history()
+    manager.ingest_line("Net Weight: 3195.0 g")
+    manager.ingest_line("Net Weight: 3200.0 g")
+    manager.ingest_line("Net Weight: 3202.0 g")
+
+    snap = manager.get_snapshot()
+    assert snap["latest_weight_kg"] == pytest.approx(3.202)
+    assert snap["outside_prediction_range"] is True
+    assert snap["is_weight_stable"] is True
+    assert snap["weight_spread_g"] == pytest.approx(7.0)
+
+    # Feeding a large jump makes reading unstable
+    manager.ingest_line("Net Weight: 3500.0 g")
+    snap_unstable = manager.get_snapshot()
+    assert snap_unstable["is_weight_stable"] is False
+    assert snap_unstable["weight_spread_g"] == pytest.approx(300.0)
+    manager.disconnect()

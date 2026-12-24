@@ -28,6 +28,9 @@ DEFAULT_BAUDRATE = 115200
 DEFAULT_STALE_TIMEOUT_S = 5.0
 MAX_HISTORY_POINTS = 600
 MAX_LOG_LINES = 50
+STABILITY_WINDOW_SAMPLES = 3
+STABILITY_TOLERANCE_G = 15.0
+MAX_PREDICTION_RANGE_KG = 2.5
 
 # Exact regex patterns matching firmware Serial.print output
 _RE_WASTE_MONITOR_WEIGHT = re.compile(
@@ -407,12 +410,36 @@ class SerialMonitorManager:
             fresh_weight_g = None if is_stale else self._latest_weight_g
             fresh_weight_kg = None if is_stale else self._latest_weight_kg
 
+            weight_spread_g: float | None = None
+            is_weight_stable = False
+            if (
+                self._connected
+                and not is_stale
+                and effective_status == "ok"
+                and fresh_weight_g is not None
+                and len(self._history) >= STABILITY_WINDOW_SAMPLES
+            ):
+                recent = [
+                    float(item["weight_g"])
+                    for item in list(self._history)[-STABILITY_WINDOW_SAMPLES:]
+                ]
+                weight_spread_g = round(max(recent) - min(recent), 2)
+                is_weight_stable = weight_spread_g <= STABILITY_TOLERANCE_G
+
+            outside_prediction_range = (
+                fresh_weight_kg is not None
+                and fresh_weight_kg > MAX_PREDICTION_RANGE_KG
+            )
+
             return {
                 "connected": self._connected,
                 "port": self._port,
                 "baudrate": self._baudrate,
                 "sensor_status": effective_status,
                 "is_stale": is_stale,
+                "is_weight_stable": is_weight_stable,
+                "weight_spread_g": weight_spread_g,
+                "outside_prediction_range": outside_prediction_range,
                 "latest_weight_g": fresh_weight_g,
                 "latest_weight_kg": fresh_weight_kg,
                 "latest_raw_avg": self._latest_raw_avg,
